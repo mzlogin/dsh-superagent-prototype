@@ -132,15 +132,35 @@ Each profile stores logs and control files under `.artifacts/`:
 
 Open the URL printed in the log, then choose **Superagent** in the sidebar.
 
-### Hourly check
+### Health watch
 
-Create the hourly check in the DeepSeek Harness profile you normally use, not in `superagent`. It must keep running when the agent service is down. Ask an agent in that profile to create an hourly schedule using this prompt, with the checkout path filled in:
+Do not create a scheduled LLM check for the service. Every scheduled delivery starts a model turn that re-reads its
+conversation, which costs tokens even when the answer is "nothing to do", and almost every check finds nothing.
+Run the local watchdog instead; it makes no model calls.
 
-```text
-Check dsh-superagent: run `scripts/dsh-superagent --profile superagent status` in <checkout>. Exit 0: do nothing and say nothing. Exit 2: do not restart; tell me each part under `errors` with its detail, unless you already told me about the same ones. Exit 3: do not restart; tell me what `setup` says setup needs, unless you already told me. If it reports manually_stopped: true, leave it stopped. Otherwise (exit 1) run `scripts/dsh-superagent --profile superagent --respect-stop restart`, which exits the same way: 0 means it recovered, so say nothing; 2 and 3 are reported as above; if it exits 1 or fails otherwise, read the newest .artifacts/dsh-superagent-superagent-*.log and the Troubleshooting section of docs/006-deployment.md, fix what you can, and tell me what was wrong and what you did.
+```sh
+scripts/dsh-superagent-watch-install
 ```
 
-`--respect-stop` preserves an intentional stop. Only `stop` writes the marker; `start` clears it. `restart` writes no marker, so the check can recover a restart whose shutdown timed out.
+This writes a `launchd` job (`~/Library/LaunchAgents/com.dsh-superagent.watch.<profile>.plist`) that runs
+`scripts/dsh-superagent-watch` every five minutes (`--interval` changes that, `--profile` picks another profile).
+Each run:
+
+- stays silent when `status` exits 0;
+- runs `--respect-stop restart` when `status` exits 1, so a service that was never started comes back, while an
+  intentional `stop` (the marker `manually_stopped`) stays stopped;
+- leaves a service that exits 2 or 3 alone and posts a macOS notification with the failing parts or the setup
+  requirement (`osascript`), because a restart does not fix those.
+
+The same message is not repeated within six hours. The log is `~/Library/Logs/dsh-superagent-watch.log`, and
+`.artifacts/` still holds the service's own startup logs. Remove the job with
+`scripts/dsh-superagent-watch-install --uninstall`.
+
+On a system without `launchd`, call the same script from `cron`:
+
+```cron
+*/5 * * * * cd <checkout> && python3 scripts/dsh-superagent-watch --profile superagent
+```
 
 ## Settings
 

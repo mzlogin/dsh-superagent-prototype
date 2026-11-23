@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Install (or remove) the launchd watchdog that runs scripts/dsh-superagent-watch on macOS.
+
+The watchdog checks one profile every five minutes, restarts it only when it is down and not manually stopped,
+and reports what a restart cannot fix with a macOS notification and a log line. It makes no model calls.
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WATCH = ROOT / 'scripts' / 'dsh-superagent-watch'
+LABEL_PREFIX = 'com.dsh-superagent.watch'
+
+PLIST = '''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{label}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{python}</string>
+    <string>{watch}</string>
+    <string>--profile</string>
+    <string>{profile}</string>
+  </array>
+  <key>WorkingDirectory</key><string>{root}</string>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>{interval}</integer>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>{path}</string></dict>
+  <key>StandardErrorPath</key><string>{log}</string>
+</dict>
+</plist>
+'''
+
+
+def launchctl(*args: str) -> None:
+    subprocess.run(['launchctl', *args], capture_output=True, timeout=60)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description='Install the local watchdog for one dsh-superagent profile.')
+    parser.add_argument('--profile', default='superagent')
+    parser.add_argument('--interval', type=int, default=300, help='seconds between checks (default 300)')
+    parser.add_argument('--uninstall', action='store_true', help='unload and remove the watchdog')
+    args = parser.parse_args()
+    if sys.platform != 'darwin':
+        print('This installer writes a launchd job, which macOS only provides. Add this line to cron instead:')
+        print(f'*/5 * * * * cd {ROOT} && python3 {WATCH} --profile {args.profile}')
+        return 1
+    label = f'{LABEL_PREFIX}.{args.profile}'
+    plist = Path.home() / 'Library' / 'LaunchAgents' / f'{label}.plist'
+    if args.uninstall:
+        if plist.exists():
+            launchctl('unload', str(plist))
+            plist.unlink()
+            print(f'removed {plist}')
+        else:
+            print(f'no watchdog at {plist}')
+        return 0
+    plist.parent.mkdir(parents=True, exist_ok=True)
+    path = ':'.join([str(Path.home() / '.local' / 'bin'), '/opt/homebrew/bin', '/usr/local/bin',
+                     '/usr/bin', '/bin', '/usr/sbin', '/sbin'])
+    log = Path.home() / 'Library' / 'Logs' / 'dsh-superagent-watch.err.log'
+    plist.write_text(PLIST.format(label=label, python=sys.executable, watch=WATCH, profile=args.profile,
+                                  interval=args.interval, path=path, root=ROOT, log=log))
+    # Reload so a changed interval or profile takes effect; an absent job makes the unload fail harmlessly.
+    launchctl('unload', str(plist))
+    loaded = subprocess.run(['launchctl', 'load', '-w', str(plist)], capture_output=True, text=True, timeout=60)
+    if loaded.returncode != 0:
+        print(loaded.stderr.strip() or f'launchctl load failed ({loaded.returncode})')
+        return loaded.returncode
+    print(f'installed {plist} (every {args.interval}s)')
+    print(f'watchdog log: {Path.home() / "Library" / "Logs" / "dsh-superagent-watch.log"}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

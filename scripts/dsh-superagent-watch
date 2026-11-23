@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Watch one dsh-superagent profile without calling a model.
+
+`status` exit 0 is silent. Exit 1 while the service is not manually stopped runs `--respect-stop restart`.
+Exit 2 or 3 leaves the service untouched (a person must fix it) and notifies: a macOS banner when `osascript`
+exists, always a log line. The same message is not repeated within six hours.
+
+Install it with `scripts/dsh-superagent-watch-install`; call it from cron on other systems. It replaces an LLM
+scheduled check, which would re-read a whole conversation on every occurrence.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SERVICE = ROOT / 'scripts' / 'dsh-superagent'
+STATE = Path(os.environ.get('DSH_SUPERAGENT_STATE') or Path.home() / '.dsh' / 'state' / 'superagent')
+LOG = Path(os.environ.get('DSH_SUPERAGENT_WATCH_LOG') or Path.home() / 'Library' / 'Logs' / 'dsh-superagent-watch.log')
+NOTIFY_INTERVAL = 6 * 3600
+LOCK_STALE = 30 * 60
+LOG_LIMIT = 1_000_000
+
+
+def log(message: str) -> None:
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    if LOG.exists() and LOG.stat().st_size > LOG_LIMIT:
+        lines = LOG.read_text(errors='replace').splitlines()[-2000:]
+        LOG.write_text('\n'.join(lines) + '\n')
+    with LOG.open('a') as handle:
+        handle.write(f'{time.strftime("%Y-%m-%d %H:%M:%S")} {message}\n')
+
+
+def notify(profile: str, message: str) -> None:
+    text = ' '.join(message.split())[:380]
+    digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+    mark = STATE / 'watch-notify'
+    try:
+        previous = mark.read_text().split()
+        if len(previous) == 2 and previous[0] == digest and time.time() - float(previous[1]) < NOTIFY_INTERVAL:
+            return
+    except (OSError, ValueError):
+        pass
+    STATE.mkdir(parents=True, exist_ok=True)
+    mark.write_text(f'{digest} {int(time.time())}\n')
+    log(f'notify: {text}')
+    osascript = shutil.which('osascript')
+    if not osascript:
+        return
+    escaped = text.replace('\\', '\\\\').replace('"', '\\"')
+    try:
+        subprocess.run([osascript, '-e', f'display notification "{escaped}" with title "dsh-superagent ({profile})"'],
+                       capture_output=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def run(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(SERVICE), *args], capture_output=True, text=True, timeout=900)
+
+
+def detail(stream: str) -> str:
+    try:
+        document = json.loads(stream)
+    except json.JSONDecodeError:
+        return ' '.join(stream.split())[:400]
+    errors = document.get('errors')
+    if isinstance(errors, dict) and errors:
+        return '; '.join(f'{name}: {value}' for name, value in errors.items())[:400]
+    setup = document.get('setup')
+    if isinstance(setup, dict) and setup.get('problem'):
+        problem = setup['problem']
+        return str(problem.get('detail') if isinstance(problem, dict) else problem)[:400]
+    return ' '.join(stream.split())[:400]
+
+
+def acquire() -> bool:
+    STATE.mkdir(parents=True, exist_ok=True)
+    lock = STATE / 'watch.lock'
+    if lock.exists():
+        try:
+            if time.time() - lock.stat().st_mtime > LOCK_STALE:
+                lock.rmdir()
+        except OSError:
+            pass
+    try:
+        lock.mkdir()
+    except FileExistsError:
+        return False
+    return True
+
+
+def release() -> None:
+    try:
+        (STATE / 'watch.lock').rmdir()
+    except OSError:
+        pass
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description='Restart a stopped dsh-superagent and report what a restart cannot fix.')
+    parser.add_argument('--profile', default=os.environ.get('DSH_SUPERAGENT_PROFILE') or 'superagent')
+    args = parser.parse_args()
+    if not acquire():
+        return 0
+    try:
+        try:
+            status = run('--profile', args.profile, 'status')
+        except (OSError, subprocess.SubprocessError) as error:
+            notify(args.profile, f'status failed: {error}')
+            return 0
+        if status.returncode == 0:
+            return 0
+        try:
+            document = json.loads(status.stdout)
+        except json.JSONDecodeError:
+            document = {}
+        if document.get('manually_stopped') is True:
+            return 0
+        if status.returncode in (2, 3):
+            notify(args.profile, f'exit {status.returncode}: {detail(status.stdout)}')
+            return 0
+        # Exit 1 (or another unexpected code): a restart may fix it; an intentional stop is already excluded above.
+        try:
+            restart = run('--profile', args.profile, '--respect-stop', 'restart')
+        except (OSError, subprocess.SubprocessError) as error:
+            notify(args.profile, f'restart failed: {error}')
+            return 0
+        if restart.returncode == 0:
+            log('restarted after it was down')
+            return 0
+        notify(args.profile, f'restart exited {restart.returncode}: {detail(restart.stdout)}')
+        return 0
+    finally:
+        release()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

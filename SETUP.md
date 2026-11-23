@@ -71,7 +71,7 @@ Send one message, under 300 words: what will be installed, the accounts and CLIs
 
 ## 5. Verify and hand over
 
-`scripts/dsh-superagent status` exits 0 with no setup problem. If you run in the operator's own DSH profile, create the hourly check of the Hourly check section of `docs/006-deployment.md` with your schedule tool; otherwise give the operator its prompt to schedule there. Then send one message, under 300 words:
+`scripts/dsh-superagent status` exits 0 with no setup problem. Install the local health watch of the Health watch section of `docs/006-deployment.md` (`scripts/dsh-superagent-watch-install`): it restarts a stopped service and reports what a restart cannot fix, without calling a model. Do not create a scheduled LLM check for the service; it would burn tokens on every occurrence. Then send one message, under 300 words:
 
 - The panel URL, and that the **Superagent** entry in the sidebar is where to look.
 - How to try it: from an account on the allowed list, comment `@<agent login> <request>` on an issue in one of the repositories. A Ticket appears on the overview within about a minute. Add another repository with **Add repository** on the Sources page; give its clone a branch in the prepare command.
