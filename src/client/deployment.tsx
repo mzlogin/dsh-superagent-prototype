@@ -19,9 +19,12 @@ type Op = Parameters<ConfigPageForm['mutate']>[0][number]
 
 const MACHINE_LIMITS = ['promptMaxChars', 'admissionContextMaxPages', 'admissionContextTimeoutMs'] as const
 type Limits = Record<typeof MACHINE_LIMITS[number], string>
+type Draft = Limits & { backupProxy: string }
 const text = (value: unknown): string => typeof value === 'string' || typeof value === 'number' ? String(value) : ''
-const limitsOf = (values: object | undefined): Limits =>
-  Object.fromEntries(MACHINE_LIMITS.map(key => [key, text((values as Record<string, unknown> | undefined)?.[key])])) as Limits
+const limitsOf = (values: object | undefined): Draft => ({
+  ...Object.fromEntries(MACHINE_LIMITS.map(key => [key, text((values as Record<string, unknown> | undefined)?.[key])])) as Limits,
+  backupProxy: text((values as Record<string, unknown> | undefined)?.backupProxy),
+})
 
 export function usePageForm(form: ConfigForm<Record<string, unknown>> | undefined): DeploymentForm {
   const subscribe = useCallback((listener: () => void) => form ? form.subscribe(listener) : () => {}, [form])
@@ -40,6 +43,8 @@ export function DeploymentPage({ setup, form, accounts: showAccounts }: { setup:
     save: async (value, revision, base) => {
       const ops: Op[] = MACHINE_LIMITS.filter(key => value[key].trim() !== base[key].trim())
         .map(key => value[key].trim() ? { op: 'set', path: [key], value: Number(value[key]) } : { op: 'unset', path: [key] })
+      const proxy = value.backupProxy.trim()
+      if (proxy !== base.backupProxy.trim()) ops.push(proxy ? { op: 'set', path: ['backupProxy'], value: proxy } : { op: 'unset', path: ['backupProxy'] })
       if (!form || !await form.mutate(ops, revision)) throw new Error(t('deploymentRefused'))
       notify(t('saved'))
       return { revision: revision + 1, restarting: false }
@@ -77,6 +82,12 @@ export function DeploymentPage({ setup, form, accounts: showAccounts }: { setup:
         {limit('promptMaxChars', t('deploymentPromptMaxChars'))}
         {limit('admissionContextMaxPages', t('deploymentContextPages'))}
         {limit('admissionContextTimeoutMs', t('deploymentContextTimeout'))}
+      </Section>
+      <Section title={t('deploymentNetwork')} hint={t('deploymentNetworkHint')}>
+        <Field label={t('deploymentBackupProxy')} hint={t('deploymentBackupProxyHint')}>
+          <Input className="dt-mono" value={draft.value.backupProxy} placeholder="http://127.0.0.1:7890" disabled={!editable}
+            spellCheck={false} onChange={event => draft.edit({ ...draft.value, backupProxy: event.target.value })} />
+        </Field>
       </Section>
     </Fields>
     {editable && <SaveBar {...draft} onDiscard={draft.discard} />}

@@ -1109,9 +1109,7 @@ it('retries the prepare command once through the Source\'s backup proxy after a 
       collected: { stdout: reader(''), stderr: reader(proxied ? '' : 'fatal: Failed to connect to github.com port 443') } }
   })
   try {
-    const settings = runtime.store.settings()
-    runtime.store.saveSettings({ ...settings, sources: { ...settings.sources,
-      github: { ...settings.sources.github!, config: { ...settings.sources.github!.config, proxy: 'http://127.0.0.1:7890' } } } })
+    ;(runtime.machine.backupProxy as unknown as { set(value: string): void }).set('http://127.0.0.1:7890')
     runtime.store.saveSettings({ ...runtime.store.settings(), executor: { ...runtime.store.settings().executor, prepare: 'git fetch' } })
     const { ticket } = await acceptedTicket()
     await runtime.idle()

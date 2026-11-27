@@ -96,6 +96,7 @@ Copy [examples/profile.cordis.patch.yml](../examples/profile.cordis.patch.yml) t
 | --- | --- | --- |
 | `stateDir` | yes | Absolute path: the database, the lock, the command shims in `worker-bin`, the agent's git configuration and, by default, the Ticket directories in `work`. Back it up before upgrades |
 | `promptMaxChars`, `admissionContextMaxPages`, `admissionContextTimeoutMs` | no | The largest saved prompt configuration, and how many Thread pages one assessment reads within what time |
+| `backupProxy` | no | One proxy URL (`http(s)://` or `socks5(h)://`) for every repository, tried once when a direct GitHub connection fails; empty means always direct (see [Backup proxy](#backup-proxy)) |
 
 After the first start, edit machine limits in **Settings → Deployment** or the DeepSeek Harness Plugin Manager. Changes apply without restart. `stateDir` cannot be changed there. Invalid values or unknown configuration keys prevent startup; the log identifies the key.
 
@@ -166,7 +167,7 @@ On a system without `launchd`, call the same script from `cron`:
 
 Setup must succeed before polling or work starts. Overview lists missing requirements and links to their settings. A settings change runs setup again. If you fix something outside the application, such as CLI authentication, choose **Check again**.
 
-1. **Sources.** Set the GitHub repository (`owner/name`) and agent CLI, for example `/home/me/.local/bin/gh-agent`. The optional **backup proxy** is described under [Backup proxy](#backup-proxy). Requests normally arrive through the agent account's notifications. A new Issue or comment mentioning the account arrives on the next poll; adding a mention by editing an existing Issue body does not. Post a new comment instead. For Feishu, set the bot CLI, chats, each chat's receive-all or mentions-only mode, and whether to receive direct messages.
+1. **Sources.** Set the GitHub repository (`owner/name`) and agent CLI, for example `/home/me/.local/bin/gh-agent`. Requests normally arrive through the agent account's notifications. A new Issue or comment mentioning the account arrives on the next poll; adding a mention by editing an existing Issue body does not. Post a new comment instead. For Feishu, set the bot CLI, chats, each chat's receive-all or mentions-only mode, and whether to receive direct messages.
 2. **Policy.** The two example rules can be edited or removed. Under **On each Source**, add the GitHub accounts and Feishu users who may ask for work; until a list has someone, no request can become a Ticket. With Feishu, a chat can be chosen to sync the list from, at startup and on **Sync now**.
 3. **Execution.** The directory root and a prepare command. To give each Ticket a checkout of its repository, choose the clone by `DSH_SUPERAGENT_GITHUB_REPOSITORY`:
 
@@ -186,10 +187,11 @@ Setup must succeed before polling or work starts. Overview lists missing require
 
 ### Backup proxy
 
-A GitHub instance may name a backup proxy such as `http://127.0.0.1:7890` or `socks5h://127.0.0.1:1080`. Direct
+Set one backup proxy for the whole deployment in **Settings → Deployment → Network**, such as
+`http://127.0.0.1:7890` or `socks5h://127.0.0.1:1080`; the plugin configuration key is `backupProxy`. Direct
 connections stay the default: when an operation fails on the network, the same operation is retried once through the
-proxy. This covers the setup probes, every `gh` call of the instance (polling, replies, assessments) and the prepare
-command of its Tickets. Leave the field empty to always connect directly.
+proxy. This covers the setup probes, every `gh` call (polling, replies, assessments) and the prepare command of any
+Ticket. Leave it empty to always connect directly.
 
 The prepare command receives the address as `DSH_SUPERAGENT_GITHUB_PROXY`, so a command that talks to GitHub through
 something else than git or gh can use it too (`https_proxy="$DSH_SUPERAGENT_GITHUB_PROXY"`); the automatic retry
@@ -247,7 +249,7 @@ A refusal has a status and `error`, its English text:
 
 The blocks:
 
-- `source:github-<owner>-<repo>`, `source:feishu` (and `source:github` on a profile that never migrated): `{"enabled": true, "config": {…}}`. GitHub's config has `repository`, `cli` and `proxy` (the optional backup proxy), and the switches `observeIssues`, `observePulls`, `observeComments` and `observeCi`, off by default, which receive every new Issue, new pull request and comment in the repository and the default branch's CI; Feishu's has `cli`, `chats` as `[{"chatId": "oc_…", "name": "…", "listen": "mentions"}]` (or `"all"`), `directMessages`, and `otherChats` as `"none"` or `"mentions"`.
+- `source:github-<owner>-<repo>`, `source:feishu` (and `source:github` on a profile that never migrated): `{"enabled": true, "config": {…}}`. GitHub's config has `repository` and `cli`, and the switches `observeIssues`, `observePulls`, `observeComments` and `observeCi`, off by default, which receive every new Issue, new pull request and comment in the repository and the default branch's CI; Feishu's has `cli`, `chats` as `[{"chatId": "oc_…", "name": "…", "listen": "mentions"}]` (or `"all"`), `directMessages`, and `otherChats` as `"none"` or `"mentions"`.
 - `policy`: `{"rules": […], "sources": {"github-<owner>-<repo>": {"allowed": [{"id": "<login>"}], "bots": [{"id": "dependabot[bot]"}]}, "feishu": {"allowed": [{"id": "ou_…", "name": "…"}], "syncChat": "oc_…", "admission": {"oc_…": {"unlistedAddressed": "explicit"}}}}}`. `bots` lists the bots whose messages may become inferred candidates. An `admission` row is keyed by chat id, `other` or `direct` for Feishu, and by `issues`, `pulls`, `comments` or `ci` for GitHub; an unset cell takes its default (see [002 Authorization](002-authorization.md)).
 - `eval`: `mode`, `timeoutSeconds` and `model`.
 - `executor`: `model`, `maxWorkers`, `directory`, `prepare` and `blockedCommands`. The processing pause is a setting of its own, `paused`, which `POST executor/pause` sets.

@@ -31,6 +31,17 @@ it('saves this machine\'s settings in the Deployment settings through DSH\'s con
   expect(field<HTMLInputElement>(zh.deploymentContextTimeout).value).toBe('20000')
 })
 
+it('saves the machine-wide backup proxy from the Deployment page', async () => {
+  const { form: editable, mutations } = fakeForm()
+  server.form = editable
+  await mount()
+  await click(tab(zh['tab.settings']))
+  await click(find(zh['settingsGroup.deployment'], '.dt-settings-link'))
+  await type(field<HTMLInputElement>(zh.deploymentBackupProxy), 'http://127.0.0.1:7890')
+  await click(zh.save)
+  expect(mutations).toEqual([{ revision: 1, ops: [{ op: 'set', path: ['backupProxy'], value: 'http://127.0.0.1:7890' }] }])
+})
+
 it('keeps a refused Deployment change as a draft, and shows the settings read-only without a writable form', async () => {
   const refusing = fakeForm(true, false)
   server.form = refusing.form

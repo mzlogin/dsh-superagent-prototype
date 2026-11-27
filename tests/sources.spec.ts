@@ -695,14 +695,7 @@ describe('github source', () => {
     expect(h.store.get('github-since')).toBe('2026-09-08T00:00:00.000Z')
     h.store.close()
   })
-  it('accepts a backup proxy URL and rejects anything else', () => {
-  expect(githubKind.schema.parse({ repository: 'a/b', cli: '/x', proxy: 'http://127.0.0.1:7890' }).proxy).toBe('http://127.0.0.1:7890')
-  expect(githubKind.schema.parse({ repository: 'a/b', cli: '/x', proxy: 'socks5://127.0.0.1:1080' }).proxy).toBe('socks5://127.0.0.1:1080')
-  expect(githubKind.schema.parse({ repository: 'a/b', cli: '/x' }).proxy).toBe('')
-  expect(() => githubKind.schema.parse({ repository: 'a/b', cli: '/x', proxy: 'proxy.example' })).toThrow()
-})
-
-it('polls the pull requests of its own tickets only', async () => {
+  it('polls the pull requests of its own tickets only', async () => {
     // A ticket that follows a PR in another repository must not make this Source read that PR number.
     const ticket = { ...openTicket('t1'), follows: [{ thread: 'other-repository:9', own: true }] }
     const ctx = { id: 'github', tickets: { open: () => [ticket] }, triggers: { get: () => undefined },
@@ -1048,7 +1041,7 @@ it('reports GitHub as failing only after the configured number of consecutive fa
   expect(pollFailure(1, 3, eof)).toBeUndefined()
   expect(pollFailure(2, 3, eof)).toBeUndefined()
   expect(pollFailure(3, 3, eof)).toEqual({ state: 'error', detail: '3 consecutive failed polls; last: Error: Get "https://api.github.com/x": EOF', code: 'pollFailures', values: { count: '3', error: 'Error: Get "https://api.github.com/x": EOF' } })
-  expect(githubKind.schema.parse({})).toEqual({ repository: '', cli: '', proxy: '', pollSeconds: 60, failuresBeforeError: 3, observeIssues: false,
+  expect(githubKind.schema.parse({})).toEqual({ repository: '', cli: '', pollSeconds: 60, failuresBeforeError: 3, observeIssues: false,
     observePulls: false, observeComments: false, observeCi: false })
 })
 describe('feishu event consumer', () => {

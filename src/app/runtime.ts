@@ -104,25 +104,15 @@ export class Runtime extends Service implements SourceHost {
       const prompts = this.prompts = new Prompts(store, () => machine.promptMaxChars.get(), deployed, feishu)
       const masterId = this.masterId = store.get(KV.runtime.masterId) ?? `orchestrator-${key(machine.stateDir)}`
       store.set(KV.runtime.masterId, masterId)
-      // A Source instance's backup proxy: direct connections stay the default, and commands retry through it on failure.
-      const proxyFor = (id: string): string => {
-        const proxy = (store.settings().sources[id]?.config as { proxy?: unknown } | undefined)?.proxy
-        return typeof proxy === 'string' ? proxy : ''
-      }
-      const anyProxy = (): string => {
-        for (const id of Object.keys(store.settings().sources)) {
-          const proxy = proxyFor(id)
-          if (proxy) return proxy
-        }
-        return ''
-      }
-      const commands = this.commands = new Commands(() => setup.deployment, setup.commandEnvironment, this.lifetime, anyProxy)
+      // Direct connections stay the default; commands retry once through the machine-wide backup proxy on failure.
+      const backupProxy = (): string => machine.backupProxy.get()
+      const commands = this.commands = new Commands(() => setup.deployment, setup.commandEnvironment, this.lifetime, backupProxy)
       // Each Source instance works against its own resolved repository with the deployment's shared accounts.
       const deploymentFor = (id: string): Deployment => setup.deploymentFor(id)
       const commandInstances = new Map<string, Commands>()
       const commandsFor = (id: string): Commands => {
         let value = commandInstances.get(id)
-        if (!value) { value = new Commands(() => deploymentFor(id), setup.commandEnvironment, this.lifetime, () => proxyFor(id)); commandInstances.set(id, value) }
+        if (!value) { value = new Commands(() => deploymentFor(id), setup.commandEnvironment, this.lifetime, backupProxy); commandInstances.set(id, value) }
         return value
       }
       const board = this.board
