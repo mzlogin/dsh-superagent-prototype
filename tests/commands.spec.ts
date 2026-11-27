@@ -1,4 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { CliError, Commands, commandError } from '../src/infra/commands.ts'
 import { feishuKind } from '../src/sources/feishu.ts'
@@ -212,4 +215,27 @@ it('stops a running command when the signal of its work aborts, or the lifetime,
   lifetime.abort()
   await expect(other).rejects.toThrow()
   expect(Date.now() - started).toBeLessThan(4000)
+})
+
+/** Runs the commands of a temporary executable that fails unless HTTPS_PROXY is set. */
+describe('backup proxy', () => {
+  const roots: string[] = []
+  afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
+  const script = (body: string): string => {
+    const root = mkdtempSync(join(tmpdir(), 'proxy-')); roots.push(root)
+    const file = join(root, 'command.sh'); writeFileSync(file, `#!/bin/sh\n${body}\n`); chmodSync(file, 0o755); return file
+  }
+  it('retries a transport failure once through the configured proxy', async () => {
+    const file = script(`if [ -z "$HTTPS_PROXY" ]; then echo "fatal: Failed to connect to github.com port 443" >&2; exit 128; fi
+printf 'proxied'`)
+    const commands = new Commands(() => deployment, {}, new AbortController().signal, () => 'http://127.0.0.1:7890')
+    expect(await commands.run(file, [])).toBe('proxied')
+  })
+  it('keeps a failure that a proxy cannot fix, and stays direct without a proxy', async () => {
+    const file = script('echo "fatal: no such clone" >&2; exit 3')
+    const commands = new Commands(() => deployment, {}, new AbortController().signal, () => 'http://127.0.0.1:7890')
+    await expect(commands.run(file, [])).rejects.toThrow('fatal: no such clone')
+    const direct = new Commands(() => deployment, {}, new AbortController().signal)
+    await expect(direct.run(file, [])).rejects.toThrow('fatal: no such clone')
+  })
 })

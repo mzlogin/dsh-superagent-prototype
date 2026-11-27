@@ -155,3 +155,13 @@ export async function verifyDirectory(directory: string, subprocess: SubprocessR
   const local = scoped.flatMap((scope, index) => index % 2 === 0 && (scope === 'local' || scope === 'worktree') ? [scoped[index + 1]!.split('\n')[0]!] : [])
   if (local.length) throw new Error(`The git configuration of the repository in ${directory} sets ${local.join(', ')}, which the agent's git would also read; remove them.`)
 }
+
+/** Environment for one retry through `proxy`; git, gh, curl and most CLIs honour these names. */
+export function proxyEnvironment<T extends Record<string, string | undefined>>(environment: T, proxy: string): T {
+  return { ...environment, https_proxy: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, HTTP_PROXY: proxy, all_proxy: proxy, ALL_PROXY: proxy }
+}
+/** True when a command's message names a transport failure that a proxy retry may get past. */
+export function networkFailure(message: string): boolean {
+  return /could not resolve host|failed to connect|connection (timed out|reset|refused)|network is unreachable|operation too slow|tls handshake timeout|proxyconnect|dial tcp|i\/o timeout|no route to host|temporary failure in name resolution|early eof|unexpected disconnect|remote end hung up/i
+    .test(message)
+}

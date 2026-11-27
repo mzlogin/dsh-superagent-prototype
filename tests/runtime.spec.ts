@@ -1096,6 +1096,32 @@ it('runs the prepare command once for a new ticket, under the execution root wit
   expect(waitsForPerson(runtime.store.tickets.get(failed.ticket.id)!)).toBe(true)
 })
 
+it('retries the prepare command once through the Source\'s backup proxy after a direct failure', async () => {
+  const original = subprocess.spawn.getMockImplementation()!
+  const prepared: { env?: Record<string, string> }[] = []
+  // Fail the direct attempt and succeed through the proxy, recording what each attempt received.
+  subprocess.spawn.mockImplementation((spec: { argv: readonly string[]; env?: Record<string, string> }) => {
+    if (spec.argv[0] !== 'sh') return original(spec)
+    prepared.push(spec)
+    const proxied = !!spec.env?.HTTPS_PROXY
+    const reader = (text: string) => ({ readFrom: () => ({ text, nextOffset: text.length, lossy: false }) })
+    return { done: Promise.resolve({ exitCode: proxied ? 0 : 1, signal: null }),
+      collected: { stdout: reader(''), stderr: reader(proxied ? '' : 'fatal: Failed to connect to github.com port 443') } }
+  })
+  try {
+    const settings = runtime.store.settings()
+    runtime.store.saveSettings({ ...settings, sources: { ...settings.sources,
+      github: { ...settings.sources.github!, config: { ...settings.sources.github!.config, proxy: 'http://127.0.0.1:7890' } } } })
+    runtime.store.saveSettings({ ...runtime.store.settings(), executor: { ...runtime.store.settings().executor, prepare: 'git fetch' } })
+    const { ticket } = await acceptedTicket()
+    await runtime.idle()
+    expect(prepared.map(spec => spec.env?.HTTPS_PROXY)).toEqual([undefined, 'http://127.0.0.1:7890'])
+    expect(runtime.ticketEnvironment(ticket).find(variable => variable.key === 'DSH_SUPERAGENT_GITHUB_PROXY')?.value)
+      .toBe('http://127.0.0.1:7890')
+    expect(runtime.store.tickets.get(ticket.id)!.assignments.at(-1)?.report?.state).not.toBe('failed')
+  } finally { subprocess.spawn.mockImplementation(original) }
+})
+
 it('counts a ticket whose directory the host prepared before prepare commands existed as prepared', async () => {
   const { ticket, sessionId } = await acceptedTicket()
   await runTool(sessionId, 'orchestrator_report', { state: 'failed', summary: 'offline' })
