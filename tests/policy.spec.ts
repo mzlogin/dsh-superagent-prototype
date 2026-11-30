@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SettingsSchema, assessmentOutcome, policyEffects, settingsPolicy, policyVersion, allowedSender, anyoneAllowed, type Settings } from '../src/policy.ts'
+import { DEFAULT_PREPARE, SettingsSchema, assessmentOutcome, policyEffects, settingsPolicy, policyVersion, allowedSender, anyoneAllowed, type Settings } from '../src/policy.ts'
 import type { MandateBasis } from '../src/core/index.ts'
 import { migrateSettings } from '../src/app/migration.ts'
 import { SourceRegistry } from '../src/sources/registry.ts'
@@ -241,7 +241,7 @@ describe('settings migration', () => {
       rules: [{ id: 'visual', name: 'V', enabled: true, instruction: 'x' }],
       sources: { feishu: { allowed: [{ id: MEMBER, name: 'Alice' }, { id: 'ou_bob', name: 'Bob' }], syncChat: CHAT, admission: {} }, github: { allowed: [{ id: 'alice' }, { id: 'carol' }], admission: {} } },
     })
-    expect(saved).toMatchObject({ paused: false, executor: { model: null, maxWorkers: 2, directory: '', prepare: '', blockedCommands: [] } })
+    expect(saved).toMatchObject({ paused: false, executor: { model: null, maxWorkers: 2, directory: '', prepare: DEFAULT_PREPARE, blockedCommands: [] } })
     expect(saved.sources.feishu).toEqual({ enabled: true, config: { chats: [], directMessages: true } })
     expect(SettingsSchema.parse(migrateSettings(saved))).toEqual(saved)
     expect(SettingsSchema.parse(migrateSettings({ executor: { maxWorkers: 2, paused: true } }))).toMatchObject({ paused: true, executor: { maxWorkers: 2 } })
@@ -254,7 +254,7 @@ describe('settings migration', () => {
       sources: { feishu: feishuSource({ chats: [{ chatId: CHAT, listen: 'mentions' }, { chatId: OBSERVED, listen: 'all' }], directMessages: false }), github: { enabled: true, config: { pollSeconds: 120 } } },
       policy: { rules: [], sources: { feishu: { allowed: [{ id: MEMBER, name: 'A' }], admission: {} }, github: { allowed: [{ id: 'a' }], admission: {} } } },
       eval: { mode: 'auto', timeoutSeconds: 90, model: { provider: 'p', model: 'm' } },
-      executor: { model: null, maxWorkers: 5, directory: '', prepare: '', blockedCommands: [] },
+      executor: { model: null, maxWorkers: 5, directory: '', prepare: DEFAULT_PREPARE, blockedCommands: [] },
     })
     expect(migrateSettings(migrated)).toEqual(migrated)
   })
@@ -267,6 +267,18 @@ describe('settings migration', () => {
 it('renames the variables a stored prepare command reads from earlier project names to the current one', () => {
   const settings = SettingsSchema.parse(migrateSettings({ executor: { prepare: 'git worktree add "$DSH_TAG_DIR" -b "agent/${DSH_GO_NAME}" "refs/x/$DSH_FREELANCER_TICKET"' } }))
   expect(settings.executor.prepare).toBe('git worktree add "$DSH_SUPERAGENT_DIR" -b "agent/${DSH_SUPERAGENT_NAME}" "refs/x/$DSH_SUPERAGENT_TICKET"')
+})
+
+it('checks every repository out of a clone under ~/src by default, so a new repository needs no prepare edit', () => {
+  const prepare = SettingsSchema.parse({}).executor.prepare
+  expect(prepare).toBe(DEFAULT_PREPARE)
+  // One command for every repository: the clone path comes from the repository name and is cloned when missing.
+  expect(prepare).toContain('repo="$HOME/src/${DSH_SUPERAGENT_GITHUB_REPOSITORY#*/}"')
+  expect(prepare).toContain('git clone "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "$repo"')
+  expect(prepare).toContain('worktree add -b "agent/$DSH_SUPERAGENT_NAME" "$DSH_SUPERAGENT_DIR"')
+  expect(prepare).not.toContain('acme/widgets')
+  // An explicitly empty command still means an empty directory.
+  expect(SettingsSchema.parse({ executor: { prepare: '' } }).executor.prepare).toBe('')
 })
 
 it('reads a stored GitHub Source configuration that names a merge account without it', () => {

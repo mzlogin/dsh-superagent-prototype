@@ -57,6 +57,19 @@ it('answers each kind of failure with its own status', async () => {
   expect(await call('POST', 'executor/pause', 'not json')).toEqual({ status: 400, body: { error: 'The request body is not JSON' } })
 })
 
+it('accepts the first instance of a declared kind that has no instance yet', async () => {
+  const saves: unknown[] = []
+  const call = serve({
+    store: { blockRevision: () => 0 },
+    sources: { instances: () => [], kindOf: (id: string) => id.startsWith('github-') ? { kind: 'github' } : undefined },
+    settings: { save: async (...args: unknown[]) => { saves.push(args); return { saved: true, revision: 1, restarting: true } } },
+  })
+  const value = { enabled: true, config: { repository: 'acme/widgets', cli: '/usr/bin/gh-agent' } }
+  expect(await call('PUT', 'settings/source:github-acme-widgets', { value, revision: 0 }))
+    .toEqual({ status: 200, body: { saved: true, revision: 1, restarting: true } })
+  expect(saves).toEqual([['source:github-acme-widgets', value, 0, 'panel']])
+})
+
 it('decodes path parameters and parses each route\'s query', async () => {
   const seen: unknown[] = []
   const call = serve({

@@ -114,6 +114,8 @@ export const name = 'dsh-superagent-github'
 export const inject = ['orchestrator']
 /** Polls every GitHub Source instance the settings name, and stops polling one once it is removed. */
 export function apply(ctx: Context): void {
+  // Declared before any instance exists, so the first repository can be saved from the panel or the Management API.
+  ctx.effect(() => ctx.orchestrator.sources.declare(githubKind), 'github: source kind')
   ctx.effect(() => {
     const host = ctx.orchestrator
     const running = new Map<string, { controller: AbortController; dispose: () => void; done: Promise<void> }>()

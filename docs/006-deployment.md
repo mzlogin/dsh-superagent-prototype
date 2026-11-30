@@ -22,7 +22,7 @@ Both presets run with `danger-full-access` as the operator's OS user and read me
 
 - Node.js 22.19+ or 24+, pnpm, git 2.32+, Python 3.8+ and tmux
 - GitHub CLI (`gh`) 2.48 or later. Source CLI fields must point to `gh` or `lark-cli` wrappers; the host relies on their subcommands and output formats.
-- A repository on github.com; GitHub Enterprise Server is not supported. To create a checkout per Ticket, keep a local clone from which the prepare command can add worktrees. Install `git-lfs` if that repository uses Git LFS.
+- A repository on github.com; GitHub Enterprise Server is not supported. The default prepare command clones each repository to `~/src/<name>` on its first Ticket and adds a worktree per Ticket; a custom command must keep one local clone to add worktrees from. Install `git-lfs` if that repository uses Git LFS.
 - A model provider configured for DeepSeek Harness. dsh-superagent uses the profile's default model unless the Eval or Execution settings name another.
 - For Feishu: `lark-cli` (tested with 1.0.90) and a Feishu or Lark app with a bot
 
@@ -169,20 +169,36 @@ Setup must succeed before polling or work starts. Overview lists missing require
 
 1. **Sources.** Set the GitHub repository (`owner/name`) and agent CLI, for example `/home/me/.local/bin/gh-agent`. Requests normally arrive through the agent account's notifications. A new Issue or comment mentioning the account arrives on the next poll; adding a mention by editing an existing Issue body does not. Post a new comment instead. For Feishu, set the bot CLI, chats, each chat's receive-all or mentions-only mode, and whether to receive direct messages.
 2. **Policy.** The two example rules can be edited or removed. Under **On each Source**, add the GitHub accounts and Feishu users who may ask for work; until a list has someone, no request can become a Ticket. With Feishu, a chat can be chosen to sync the list from, at startup and on **Sync now**.
-3. **Execution.** The directory root and a prepare command. To give each Ticket a checkout of its repository, choose the clone by `DSH_SUPERAGENT_GITHUB_REPOSITORY`:
+3. **Execution.** The directory root and a prepare command. The default command checks each repository out to the Ticket's directory from a clone at `~/src/<name>`, cloning the repository on the first Ticket that needs it:
 
    ```sh
-   repo=""
-   case "$DSH_SUPERAGENT_GITHUB_REPOSITORY" in
-     acme/widgets) repo=/home/me/src/widgets ;;
-     acme/gadgets) repo=/home/me/src/gadgets ;;
-   esac
-   [ -n "$repo" ] || { echo "No local clone for $DSH_SUPERAGENT_GITHUB_REPOSITORY" >&2; exit 1; }
+   repo="$HOME/src/${DSH_SUPERAGENT_GITHUB_REPOSITORY#*/}"
+   if [ ! -d "$repo/.git" ]; then
+     mkdir -p "$(dirname "$repo")"
+     lock="$repo.clone"; n=0
+     while ! mkdir "$lock" 2>/dev/null; do
+       n=$((n + 1))
+       [ "$n" -lt 60 ] || { echo "Another clone of $DSH_SUPERAGENT_GITHUB_REPOSITORY is still running" >&2; exit 1; }
+       sleep 2
+     done
+     trap 'rmdir "$lock" 2>/dev/null' EXIT
+     n=0
+     while [ ! -d "$repo/.git" ]; do
+       n=$((n + 1))
+       git clone "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "$repo" && break
+       rm -rf "$repo"
+       [ "$n" -lt 3 ] || { echo "git clone of $DSH_SUPERAGENT_GITHUB_REPOSITORY failed after $n attempts" >&2; exit 1; }
+       sleep 10
+     done
+     rmdir "$lock"; trap - EXIT
+   fi
    git -C "$repo" fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET" &&
    git -C "$repo" worktree add -b "agent/$DSH_SUPERAGENT_NAME" "$DSH_SUPERAGENT_DIR" "refs/dsh-superagent/$DSH_SUPERAGENT_TICKET"
    ```
 
-   With one repository the case has one branch. List personal CLIs, such as one signed in to your own account, as blocked commands.
+   A clone is retried on a network failure, once per lock, so two Tickets for a new repository do not clone it twice.
+
+   It names no repository, so adding a Source needs no edit here. A team whose clones live elsewhere writes its own command that picks the clone by `DSH_SUPERAGENT_GITHUB_REPOSITORY`, such as a `case` with one branch per repository; the panel marks the repositories the text does not name. An empty command gives each Ticket an empty directory. List personal CLIs, such as one signed in to your own account, as blocked commands.
 4. **Prompts.** Set the team sections: the GitHub disclosure line, review bots, the commit author and the auto-merge condition.
 
 ### Backup proxy

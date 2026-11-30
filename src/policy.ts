@@ -87,12 +87,42 @@ export const EvalConfigSchema = z.object({
 }).strict()
 const CommandNameSchema = z.string().regex(/^[A-Za-z0-9._-]+$/).refine(name => name !== '.' && name !== '..', 'Not a command name')
   .refine(name => !WORKER_COMMANDS.includes(name), `${WORKER_COMMANDS.join(', ')} cannot be blocked`)
+/**
+ * The default `executor.prepare` command: each repository is checked out from `~/src/<name>`, cloned on the first Ticket
+ * that needs it (retried, under a lock, because a large clone across a flaky network fails now and then), into a worktree
+ * on branch `agent/<ticket name>`. It names no repository, so adding a repository needs no edit here; a team whose clones
+ * live elsewhere writes its own command. An empty setting still means an empty directory.
+ */
+export const DEFAULT_PREPARE = [
+  'repo="$HOME/src/${DSH_SUPERAGENT_GITHUB_REPOSITORY#*/}"',
+  'if [ ! -d "$repo/.git" ]; then',
+  '  mkdir -p "$(dirname "$repo")"',
+  '  lock="$repo.clone"; n=0',
+  '  while ! mkdir "$lock" 2>/dev/null; do',
+  '    n=$((n + 1))',
+  '    [ "$n" -lt 60 ] || { echo "Another clone of $DSH_SUPERAGENT_GITHUB_REPOSITORY is still running" >&2; exit 1; }',
+  '    sleep 2',
+  '  done',
+  "  trap 'rmdir \"$lock\" 2>/dev/null' EXIT",
+  '  n=0',
+  '  while [ ! -d "$repo/.git" ]; do',
+  '    n=$((n + 1))',
+  '    git clone "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "$repo" && break',
+  '    rm -rf "$repo"',
+  '    [ "$n" -lt 3 ] || { echo "git clone of $DSH_SUPERAGENT_GITHUB_REPOSITORY failed after $n attempts" >&2; exit 1; }',
+  '    sleep 10',
+  '  done',
+  '  rmdir "$lock"; trap - EXIT',
+  'fi',
+  'git -C "$repo" fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET" &&',
+  'git -C "$repo" worktree add -b "agent/$DSH_SUPERAGENT_NAME" "$DSH_SUPERAGENT_DIR" "refs/dsh-superagent/$DSH_SUPERAGENT_TICKET"',
+].join('\n')
 /** Executor settings: worker model, concurrency, ticket directory root (empty defaults to `<stateDir>/work`), `prepare` command, and blocked commands. */
 export const ExecutorConfigSchema = z.object({
   model: RoleModelSchema.nullable().default(null),
   maxWorkers: z.number().int().min(LIMITS.maxWorkers.min).max(LIMITS.maxWorkers.max).default(3),
   directory: z.string().trim().refine(path => path === '' || path.startsWith('/'), 'An absolute path, or empty for <stateDir>/work').default(''),
-  prepare: z.string().max(LIMITS.prepareCommand).default(''),
+  prepare: z.string().max(LIMITS.prepareCommand).default(DEFAULT_PREPARE),
   blockedCommands: z.array(CommandNameSchema).default([]),
 }).strict()
 export const SourceInstanceSchema = z.object({ enabled: z.boolean().default(true), config: z.record(z.string(), z.unknown()).default({}) }).strict()

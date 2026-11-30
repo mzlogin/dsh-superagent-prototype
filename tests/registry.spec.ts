@@ -31,6 +31,26 @@ describe('Source registry', () => {
       { id: 'retired', kind: 'retired', enabled: true, config: { x: 1 }, installed: false },
     ])
   })
+  it('resolves a declared kind before its first instance exists, claiming no health entry and listing no instance', () => {
+    const sources = new SourceRegistry(() => SettingsSchema.parse({}))
+    const releaseFeishu = sources.declare(feishuKind)
+    const releaseProbe = sources.declare(probe)
+    expect(sources.kindOf('feishu')).toBe(feishuKind)
+    expect(sources.kindOf('feishu-second')?.kind).toBe('feishu')
+    expect(sources.kindOf('probe')?.kind).toBe('probe')
+    // A declaration alone lists no instance and claims no health entry, so it cannot show up as a broken Source.
+    expect(sources.instances()).toEqual([])
+    expect([...sources.healthEntries(['feishu']).keys()]).toEqual([])
+    // The first instance of a declared kind can be validated before it is saved.
+    expect(sources.validate('probe', { enabled: true, config: {} })).toEqual({ enabled: true, config: { interval: 5 } })
+    // Instances register as usual, and releasing the declarations leaves a registered kind resolvable.
+    const dispose = sources.register(probe, 'probe-second')
+    releaseProbe(); releaseFeishu()
+    expect(sources.kindOf('feishu')).toBeUndefined()
+    expect(sources.kindOf('probe-third')?.kind).toBe('probe')
+    dispose()
+    expect(sources.kindOf('probe')).toBeUndefined()
+  })
   it('validates submitted instances with the kind schema and refuses kinds that are not installed', () => {
     const sources = new SourceRegistry(() => SettingsSchema.parse({}))
     sources.register(probe)

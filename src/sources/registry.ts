@@ -15,6 +15,7 @@ export const instanceHealthNames = (kind: { kind: string; health: readonly strin
  */
 export class SourceRegistry implements SourceScope {
   private readonly kinds = new Map<string, SourceKind>()
+  private readonly declaredKinds = new Map<string, { kind: SourceKind; users: number }>()
   private readonly registrations = new Map<string, { kind: SourceKind; health: Map<string, HealthEntry> }>()
   private readonly health = new Map<string, HealthEntry>()
   constructor(private readonly settings: () => Settings, private readonly board: Pick<HealthBoard, 'claim'> = new HealthBoard(),
@@ -45,6 +46,32 @@ export class SourceRegistry implements SourceScope {
       unregistered()
     }
   }
+  /**
+   * Declares a kind whose plugin is installed but which has no instance yet, so the first instance can be saved from the
+   * panel or the Management API. Registration stays separate: a declaration claims no health entry and lists no instance.
+   * @returns A disposer; the last disposer of a kind removes the declaration.
+   */
+  declare(kind: SourceKind): () => void {
+    const entry = this.declaredKinds.get(kind.kind)
+    if (entry) entry.users += 1
+    else this.declaredKinds.set(kind.kind, { kind, users: 1 })
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const current = this.declaredKinds.get(kind.kind)
+      if (!current) return
+      current.users -= 1
+      if (current.users === 0) this.declaredKinds.delete(kind.kind)
+    }
+  }
+  /** Every installed kind by id: declared kinds first, then kinds that have a registered instance. */
+  private installedKinds(): Map<string, SourceKind> {
+    const all = new Map<string, SourceKind>()
+    for (const [name, entry] of this.declaredKinds) all.set(name, entry.kind)
+    for (const [name, kind] of this.kinds) all.set(name, kind)
+    return all
+  }
   /** Returns the active health entries for `names`, translated to the instance that registered them. */
   healthEntries(names: readonly string[]): Map<string, HealthEntry> {
     return new Map(names.flatMap(name => { const entry = this.health.get(name); return entry ? [[name, entry] as const] : [] }))
@@ -52,13 +79,13 @@ export class SourceRegistry implements SourceScope {
   /** True when an instance with this id is already registered. */
   has(id: string): boolean { return this.registrations.has(id) }
   /** The kind with this id, or the kind of an instance whose id is not the kind id. */
-  kind(id: string): SourceKind | undefined { return this.kinds.get(id) ?? (this.kindOf(id) ? this.kinds.get(this.kindOf(id)!.kind) : undefined) }
-  /** Resolves an instance id to its kind: the kind id itself or a `<kind>-<suffix>` instance. */
+  kind(id: string): SourceKind | undefined { return this.kindOf(id) }
+  /** Resolves an instance id to its kind: the kind id itself or a `<kind>-<suffix>` instance, declared or registered. */
   kindOf(id: string): SourceKind | undefined {
-    const exact = this.kinds.get(id)
+    const exact = this.kinds.get(id) ?? this.declaredKinds.get(id)?.kind
     if (exact) return exact
     let found: SourceKind | undefined
-    for (const kind of this.kinds.values()) {
+    for (const kind of this.installedKinds().values()) {
       if (!id.startsWith(`${kind.kind}-`)) continue
       if (!found || kind.kind.length > found.kind.length) found = kind
     }
@@ -106,7 +133,7 @@ export class SourceRegistry implements SourceScope {
   }
   /** Environment variable declarations for every installed kind, whether enabled or disabled. */
   declarations(): { kind: string; variables: readonly VariableSpec[] }[] {
-    return [...this.kinds.values()].sort((a, b) => a.kind.localeCompare(b.kind)).flatMap(kind => kind.environment ? [{ kind: kind.kind, variables: kind.environment.variables }] : [])
+    return [...this.installedKinds().values()].sort((a, b) => a.kind.localeCompare(b.kind)).flatMap(kind => kind.environment ? [{ kind: kind.kind, variables: kind.environment.variables }] : [])
   }
   environments(settings = this.settings()) {
     return [...this.registrations.entries()].sort(([a], [b]) => a.localeCompare(b)).flatMap(([id, { kind }]) => {

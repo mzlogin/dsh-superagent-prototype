@@ -5,6 +5,7 @@ import { expect, it } from 'vitest'
 import { en, zh } from '../src/client/locales.ts'
 import { usePanel, mount, remount, all, find, tab, click, type, text, field, at } from './fixtures/panel.tsx'
 import { MEMBER, server, ticketSummary, threadSummary } from './fixtures/panel-server.ts'
+import { prepareCovers } from '../src/client/execution.tsx'
 
 usePanel()
 it('lists Tickets under Execution by who they wait on, with the Executor state and its pause as an action', async () => {
@@ -222,4 +223,18 @@ it('sends one stop for a double click on Confirm', async () => {
   const confirm = find(zh.confirm)
   await act(async () => { confirm.click(); confirm.click() })
   expect(server.requests.filter(request => request.path === 'tickets/t1/stop')).toHaveLength(1)
+})
+
+it('counts a prepare command that names no repository but reads the repository variable as covering every repository', () => {
+  const repositories = ['acme/widgets', 'acme/gadgets']
+  const generic = 'repo="$HOME/src/${DSH_SUPERAGENT_GITHUB_REPOSITORY#*/}"\ngit -C "$repo" fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git"'
+  expect(prepareCovers(generic, 'acme/widgets', repositories)).toBe(true)
+  expect(prepareCovers(generic, 'acme/gadgets', repositories)).toBe(true)
+  // A command that names repositories covers only the ones it names.
+  const mapped = 'case "$DSH_SUPERAGENT_GITHUB_REPOSITORY" in\n  acme/widgets) repo=$HOME/src/widgets ;;\nesac'
+  expect(prepareCovers(mapped, 'acme/widgets', repositories)).toBe(true)
+  expect(prepareCovers(mapped, 'acme/gadgets', repositories)).toBe(false)
+  // An empty command, or a Source with no repository, covers nothing.
+  expect(prepareCovers('', 'acme/widgets', repositories)).toBe(false)
+  expect(prepareCovers(generic, '', repositories)).toBe(false)
 })

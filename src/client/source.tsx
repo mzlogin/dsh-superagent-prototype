@@ -65,37 +65,43 @@ function SourceCard({ source }: { source: SourceView }) {
   </form>
 }
 
-/** Adds another GitHub Source instance, reusing the first instance's agent CLI, and saves it as `source:<id>`. */
+/** Adds a GitHub Source instance, reusing the first instance's agent CLI, and saves it as `source:<id>`. */
 function AddRepository() {
   const { t, call } = usePanel()
   const { settings, reload } = useSettings()
   const [repository, setRepository] = useState('')
+  const [cli, setCli] = useState('')
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
   const github = settings.sources.filter(source => source.kind === 'github')
-  if (github.length === 0) return null
-  const cli = String(github[0]!.value.config.cli ?? '')
+  // The first Source sets the agent CLI too: there is no earlier instance to copy it from, and without one setup cannot run.
+  const first = github.length === 0
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     const value = repository.trim()
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value)) { setError(t('repositoryInvalid')); return }
     const id = githubInstanceId(value)
     if (settings.sources.some(source => source.id === id)) { setError(t('sourceExists')); return }
+    const agentCli = first ? cli.trim() : String(github[0]!.value.config.cli ?? '')
+    if (agentCli === '') { setError(t('sourceAddCliRequired')); return }
     setBusy(true); setError(undefined)
     try {
       await call('PUT settings/:block', { block: `source:${id}`,
-        body: { value: { enabled: true, config: { repository: value, cli } }, revision: 0 } })
+        body: { value: { enabled: true, config: { repository: value, cli: agentCli } }, revision: 0 } })
       setRepository('')
+      setCli('')
       await reload()
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)) }
     finally { setBusy(false) }
   }
   return <form className="dt-card dt-add-source" onSubmit={event => { void submit(event) }}>
     <div className="dt-card-head"><div className="dt-row-main"><div className="dt-row-title">
-      <span className="dt-card-title">{t('sourceAddRepository')}</span><InfoTip text={t('sourceAddHint')} />
+      <span className="dt-card-title">{t('sourceAddRepository')}</span><InfoTip text={t(first ? 'sourceAddFirstHint' : 'sourceAddHint')} />
     </div></div></div>
     <Input value={repository} placeholder={t('sourceAddPlaceholder')} disabled={busy}
       onChange={event => setRepository(event.target.value)} />
+    {first && <Input className="dt-mono" value={cli} placeholder={t('sourceAddCliPlaceholder')} disabled={busy}
+      onChange={event => setCli(event.target.value)} />}
     {error && <p className="dt-error" role="alert">{error}</p>}
     <div className="dt-row-buttons"><Button type="submit" variant="primary" size="sm" disabled={busy}>{t('sourceAddAction')}</Button></div>
   </form>

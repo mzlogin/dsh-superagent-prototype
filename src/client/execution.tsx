@@ -73,6 +73,15 @@ function EnvironmentVariables({ groups, sources,
     </div>
   </DisclosureRow>
 }
+/**
+ * Whether the prepare command covers `repository`: it names it, or it names none of `repositories` and reads the repository
+ * variable, which is how the default command reaches every repository without naming one.
+ */
+export function prepareCovers(command: string, repository: string, repositories: readonly string[]): boolean {
+  if (repository === '') return false
+  const named = repositories.some(name => name !== '' && command.includes(name))
+  return command.includes(repository) || (!named && command.includes('DSH_SUPERAGENT_GITHUB_REPOSITORY'))
+}
 export function ExecutionSettings() {
   const { t, navigate } = usePanel()
   const { blocks, environment, sources } = useSettings().settings
@@ -83,6 +92,8 @@ export function ExecutionSettings() {
     value => ({ ...value, maxWorkers: numberOf(value.maxWorkers), blockedCommands: value.blockedCommands.split(/[\s,]+/).filter(Boolean) }))
   const value = draft.value
   const edit = (next: Partial<typeof value>) => draft.edit({ ...value, ...next })
+  const githubs = sources.filter(source => source.installed && source.kind === 'github')
+  const repositories = githubs.map(source => String(source.value.config.repository ?? ''))
   const prepare = useRef<HTMLTextAreaElement>(null)
   const insert = (key: string) => {
     const field = prepare.current
@@ -115,9 +126,9 @@ export function ExecutionSettings() {
               onChange={event => edit({ prepare: event.target.value })} />
           </Field>
           <Section title={t('prepareRepositories')} hint={t('prepareRepositoriesHint')}>
-            {sources.filter(source => source.installed && source.kind === 'github').map(source => {
+            {githubs.map(source => {
               const repository = String(source.value.config.repository ?? '')
-              const covered = repository !== '' && value.prepare.includes(repository)
+              const covered = prepareCovers(value.prepare, repository, repositories)
               return <p key={source.id} className="dt-flow">
                 <span className="dt-mono">{repository || t('repositoryUnset')}</span>{' '}
                 <Tag tone={covered ? 'outline' : 'warning'}>{covered ? t('prepareCovered') : t('prepareMissing')}</Tag>{' '}
