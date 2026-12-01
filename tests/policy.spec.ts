@@ -275,6 +275,8 @@ it('checks every repository out of a clone under ~/src by default, so a new repo
   // One command for every repository: the clone path comes from the repository name and is cloned when missing.
   expect(prepare).toContain('repo="$HOME/src/${DSH_SUPERAGENT_GITHUB_REPOSITORY#*/}"')
   expect(prepare).toContain('git clone "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "$repo"')
+  // A flaky fetch retries before the Ticket fails.
+  expect(prepare).toContain('until git -C "$repo" fetch')
   expect(prepare).toContain('worktree add -b "agent/$DSH_SUPERAGENT_NAME" "$DSH_SUPERAGENT_DIR"')
   expect(prepare).not.toContain('acme/widgets')
   // An explicitly empty command still means an empty directory.

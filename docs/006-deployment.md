@@ -192,7 +192,12 @@ Setup must succeed before polling or work starts. Overview lists missing require
      done
      rmdir "$lock"; trap - EXIT
    fi
-   git -C "$repo" fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET" &&
+   n=0
+   until git -C "$repo" fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET"; do
+     n=$((n + 1))
+     [ "$n" -lt 3 ] || { echo "git fetch of $DSH_SUPERAGENT_GITHUB_REPOSITORY failed after $n attempts" >&2; exit 1; }
+     sleep 15
+   done
    git -C "$repo" worktree add -b "agent/$DSH_SUPERAGENT_NAME" "$DSH_SUPERAGENT_DIR" "refs/dsh-superagent/$DSH_SUPERAGENT_TICKET"
    ```
 

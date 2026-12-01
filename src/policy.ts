@@ -114,7 +114,13 @@ export const DEFAULT_PREPARE = [
   '  done',
   '  rmdir "$lock"; trap - EXIT',
   'fi',
-  'git -C "$repo" fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET" &&',
+  // A fetch over a flaky network fails now and then; retry it before the ticket fails, as the clone above does.
+  'n=0',
+  'until git -C "$repo" fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET"; do',
+  '  n=$((n + 1))',
+  '  [ "$n" -lt 3 ] || { echo "git fetch of $DSH_SUPERAGENT_GITHUB_REPOSITORY failed after $n attempts" >&2; exit 1; }',
+  '  sleep 15',
+  'done',
   'git -C "$repo" worktree add -b "agent/$DSH_SUPERAGENT_NAME" "$DSH_SUPERAGENT_DIR" "refs/dsh-superagent/$DSH_SUPERAGENT_TICKET"',
 ].join('\n')
 /** Executor settings: worker model, concurrency, ticket directory root (empty defaults to `<stateDir>/work`), `prepare` command, and blocked commands. */
