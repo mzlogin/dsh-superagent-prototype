@@ -107,7 +107,7 @@ export const DEFAULT_PREPARE = [
   '  n=0',
   '  while [ ! -d "$repo/.git" ]; do',
   '    n=$((n + 1))',
-  '    git clone "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "$repo" && break',
+  '    git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 clone "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "$repo" && break',
   '    rm -rf "$repo"',
   '    [ "$n" -lt 3 ] || { echo "git clone of $DSH_SUPERAGENT_GITHUB_REPOSITORY failed after $n attempts" >&2; exit 1; }',
   '    sleep 10',
@@ -116,7 +116,7 @@ export const DEFAULT_PREPARE = [
   'fi',
   // A fetch over a flaky network fails now and then; retry it before the ticket fails, as the clone above does.
   'n=0',
-  'until git -C "$repo" fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET"; do',
+  'until git -C "$repo" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET"; do',
   '  n=$((n + 1))',
   '  [ "$n" -lt 3 ] || { echo "git fetch of $DSH_SUPERAGENT_GITHUB_REPOSITORY failed after $n attempts" >&2; exit 1; }',
   '  sleep 15',

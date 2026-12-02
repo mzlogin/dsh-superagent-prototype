@@ -185,7 +185,7 @@ Setup must succeed before polling or work starts. Overview lists missing require
      n=0
      while [ ! -d "$repo/.git" ]; do
        n=$((n + 1))
-       git clone "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "$repo" && break
+       git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 clone "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "$repo" && break
        rm -rf "$repo"
        [ "$n" -lt 3 ] || { echo "git clone of $DSH_SUPERAGENT_GITHUB_REPOSITORY failed after $n attempts" >&2; exit 1; }
        sleep 10
@@ -193,7 +193,7 @@ Setup must succeed before polling or work starts. Overview lists missing require
      rmdir "$lock"; trap - EXIT
    fi
    n=0
-   until git -C "$repo" fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET"; do
+   until git -C "$repo" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET"; do
      n=$((n + 1))
      [ "$n" -lt 3 ] || { echo "git fetch of $DSH_SUPERAGENT_GITHUB_REPOSITORY failed after $n attempts" >&2; exit 1; }
      sleep 15
