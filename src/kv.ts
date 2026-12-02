@@ -45,6 +45,7 @@ export const KV = {
    */
   github: {
     since: (source: string) => record<string>(`${source}-since`),
+    mentionsSince: (source: string) => record<string>(`${source}-mentions-since`),
     retries: (source: string) => record<Record<string, Retry>>(`${source}-retry`),
     cursor: (source: string) => family<string, [number: number]>(`${source}-cursor:`),
     stream: (source: string) => family<{ since: string; started: Record<string, string>; etag?: string }, [stream: string]>(`${source}-stream:`),

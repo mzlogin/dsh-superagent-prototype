@@ -188,6 +188,15 @@ const RETRY_WINDOW_MS = 24 * 3600_000
 
 /** How far before the notification cursor an Issue may have been opened: GitHub publishes the notification seconds after the Issue, and the cursor has moved past the Issue's creation time by the time it arrives. */
 const NOTIFICATION_LAG_MS = 5 * 60_000
+/** How far before the cursor notifications are queried again, so a notification delivered late (as during GitHub's notification rollout) is not lost. */
+const NOTIFICATION_OVERLAP_MS = 5 * 60_000
+/** First mention search looks this far back; each mention result reads its Issue or PR from this far before its update, so a mention the notification feed lost still becomes a Trigger. */
+const MENTION_LOOKBACK_MS = 6 * 3_600_000
+/** The mention search cursor keeps this overlap so a result indexed late is searched again. */
+const MENTION_OVERLAP_MS = 5 * 60_000
+/** A search result for `mentions:<login>`: the Issue or PR that contains the mention. */
+const MentionSearchSchema = z.looseObject({ items: z.array(z.looseObject({ number: z.number(), updated_at: z.string(),
+  pull_request: z.looseObject({ url: z.string() }).nullish() })) })
 /** True when GitHub returns HTTP 410 (Gone); HTTP 404 is retried because it can indicate revoked access to a private repository. */
 const deleted = (error: unknown): boolean => error instanceof CliError && error.code === 410
 /** Records a failed read on the Thread and in the round; deleted (410) or abandoned (24h+) threads do not fail the round. */
@@ -314,10 +323,14 @@ async function pollBranchCi(ctx: SourceContext, round: Round): Promise<void> {
 export async function pollRound(ctx: SourceContext, signal?: AbortSignal): Promise<number> {
   const round = newRound(signal)
   const notified = await pollNotifications(ctx, round).then(value => ({ value }), (error: unknown) => ({ error }))
+  // A mention whose notification GitHub never delivered is found again through the search API, so the Source does not
+  // depend on the notification feed alone.
+  const mentioned = await pollMentions(ctx, round).then(() => ({}), (error: unknown) => ({ error }))
   await pollRepository(ctx, round)
   await pollTicketPulls(ctx, signal, round)
   await pollThreads(ctx, signal, round)
   if ('error' in notified) throw notified.error
+  if ('error' in mentioned) throw mentioned.error
   const { count, interval } = notified.value
   if (signal?.aborted) return interval
   if (round.failures.length) throw new Error(`${round.failures.length} GitHub reads failed: ${round.failures.slice(0, 3).join('; ')}`)
@@ -335,7 +348,9 @@ async function pollNotifications(ctx: SourceContext, round: Round): Promise<{ co
   const since = state.get(KV.github.since(ctx.id)) ?? round.started
   if (state.get(KV.github.since(ctx.id)) === undefined) state.set(KV.github.since(ctx.id), since)
   const { repository } = ctx.deployment
-  const path = `notifications?all=true&per_page=50&since=${encodeURIComponent(since)}`
+  // Query a little before the cursor: a notification published late (latency spikes, rollout) still arrives here.
+  const queried = new Date(Math.max(0, Date.parse(since) - NOTIFICATION_OVERLAP_MS)).toISOString()
+  const path = `notifications?all=true&per_page=50&since=${encodeURIComponent(queried)}`
   const raw = await commands.api(path, '--include')
   const split = raw.search(/\r?\n\r?\n/)
   if (split < 0) throw new Error('GitHub returned no HTTP headers')
@@ -374,6 +389,37 @@ async function pollNotifications(ctx: SourceContext, round: Round): Promise<{ co
   }
   ctx.atomic(() => { state.set(KV.github.since(ctx.id), cursorAt(round.started)); state.set(KV.github.retries(ctx.id), retries) })
   return { count: notifications.length, interval }
+}
+/**
+ * Recovers mentions the notification feed did not deliver: searches the repository for `mentions:<login>` updated since
+ * its cursor and reads each result like a notification. Trigger IDs dedupe results the feed already delivered. The search
+ * API allows 30 requests a minute; one repository spends one per polling round.
+ */
+async function pollMentions(ctx: SourceContext, round: Round): Promise<void> {
+  const { login } = ctx.deployment.github
+  const { repository } = ctx.deployment
+  const stored = ctx.state.get(KV.github.mentionsSince(ctx.id))
+  const since = stored ?? new Date(Math.max(0, Date.parse(round.started) - MENTION_LOOKBACK_MS)).toISOString()
+  const query = encodeURIComponent(`repo:${repository} mentions:${login} updated:>=${since}`)
+  const raw = await ctx.commands.withSignal(round.signal).gh<unknown>(['api', `search/issues?q=${query}&sort=updated&order=asc&per_page=100`])
+  // Best effort: an unexpected shape leaves the notification feed in charge and retries the search next round.
+  const parsed = MentionSearchSchema.safeParse(raw)
+  if (!parsed.success) return
+  const found = parsed.data
+  for (const item of found.items) {
+    if (stopped(ctx, round)) return
+    const number = item.number
+    if (round.read.has(number)) continue
+    round.read.add(number)
+    // Read the issue from before its newest update so a body or comment mention in the search window becomes a Trigger.
+    const readSince = new Date(Math.max(0, Date.parse(item.updated_at) - MENTION_LOOKBACK_MS)).toISOString()
+    try { await readNotified(ctx, round, number, { since: readSince, pr: !!item.pull_request }) }
+    catch (error) {
+      if (stopped(ctx, round)) return
+      failed(ctx, round, number, error)
+    }
+  }
+  ctx.state.set(KV.github.mentionsSince(ctx.id), new Date(Math.max(0, Date.parse(round.started) - MENTION_OVERLAP_MS)).toISOString())
 }
 async function readNotified(ctx: SourceContext, round: Round, number: number, item: Retry): Promise<void> {
   const { since } = item
