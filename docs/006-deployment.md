@@ -22,7 +22,7 @@ Both presets run with `danger-full-access` as the operator's OS user and read me
 
 - Node.js 22.19+ or 24+, pnpm, git 2.32+, Python 3.8+ and tmux
 - GitHub CLI (`gh`) 2.48 or later. Source CLI fields must point to `gh` or `lark-cli` wrappers; the host relies on their subcommands and output formats.
-- A repository on github.com; GitHub Enterprise Server is not supported. The default prepare command clones each repository to `~/src/<name>` on its first Ticket and adds a worktree per Ticket; a custom command must keep one local clone to add worktrees from. Install `git-lfs` if that repository uses Git LFS.
+- One or more repositories on github.com; GitHub Enterprise Server is not supported. The default prepare command clones each repository to `~/src/<name>` on its first Ticket and adds a worktree per Ticket; a custom command must keep one local clone per repository to add worktrees from. Install `git-lfs` if a repository uses Git LFS.
 - A model provider configured for DeepSeek Harness. dsh-superagent uses the profile's default model unless the Eval or Execution settings name another.
 - For Feishu: `lark-cli` (tested with 1.0.90) and a Feishu or Lark app with a bot
 
@@ -169,7 +169,7 @@ Setup must succeed before polling or work starts. Overview lists missing require
 
 1. **Sources.** Set the GitHub repository (`owner/name`) and agent CLI, for example `/home/me/.local/bin/gh-agent`. Requests normally arrive through the agent account's notifications. A new Issue or comment mentioning the account arrives on the next poll; adding a mention by editing an existing Issue body does not. Post a new comment instead. For Feishu, set the bot CLI, chats, each chat's receive-all or mentions-only mode, and whether to receive direct messages.
 2. **Policy.** The two example rules can be edited or removed. Under **On each Source**, add the GitHub accounts and Feishu users who may ask for work; until a list has someone, no request can become a Ticket. With Feishu, a chat can be chosen to sync the list from, at startup and on **Sync now**.
-3. **Execution.** The directory root and a prepare command. The default command checks each repository out to the Ticket's directory from a clone at `~/src/<name>`, cloning the repository on the first Ticket that needs it:
+3. **Execution.** The directory root and a prepare command. The default command checks each repository out to the Ticket's directory from a clone at `~/src/<name>`, cloning each one on the first Ticket that needs it:
 
    ```sh
    repo="$HOME/src/${DSH_SUPERAGENT_GITHUB_REPOSITORY#*/}"
@@ -270,7 +270,7 @@ A refusal has a status and `error`, its English text:
 
 The blocks:
 
-- `source:github-<owner>-<repo>`, `source:feishu` (and `source:github` on a profile that never migrated): `{"enabled": true, "config": {…}}`. GitHub's config has `repository` and `cli`, and the switches `observeIssues`, `observePulls`, `observeComments` and `observeCi`, off by default, which receive every new Issue, new pull request and comment in the repository and the default branch's CI; Feishu's has `cli`, `chats` as `[{"chatId": "oc_…", "name": "…", "listen": "mentions"}]` (or `"all"`), `directMessages`, and `otherChats` as `"none"` or `"mentions"`.
+- `source:github-<owner>-<repo>`, `source:feishu` (and `source:github` on a profile that never migrated): `{"enabled": true, "config": {…}}`. GitHub's config has `repository` and `cli`, and the switches `observeIssues`, `observePulls`, `observeComments` and `observeCi`, off by default, which receive every new Issue, new pull request and comment in that repository and the default branch's CI; Feishu's has `cli`, `chats` as `[{"chatId": "oc_…", "name": "…", "listen": "mentions"}]` (or `"all"`), `directMessages`, and `otherChats` as `"none"` or `"mentions"`.
 - `policy`: `{"rules": […], "sources": {"github-<owner>-<repo>": {"allowed": [{"id": "<login>"}], "bots": [{"id": "dependabot[bot]"}]}, "feishu": {"allowed": [{"id": "ou_…", "name": "…"}], "syncChat": "oc_…", "admission": {"oc_…": {"unlistedAddressed": "explicit"}}}}}`. `bots` lists the bots whose messages may become inferred candidates. An `admission` row is keyed by chat id, `other` or `direct` for Feishu, and by `issues`, `pulls`, `comments` or `ci` for GitHub; an unset cell takes its default (see [002 Authorization](002-authorization.md)).
 - `eval`: `mode`, `timeoutSeconds` and `model`.
 - `executor`: `model`, `maxWorkers`, `directory`, `prepare` and `blockedCommands`. The processing pause is a setting of its own, `paused`, which `POST executor/pause` sets.
@@ -327,7 +327,7 @@ Setup problems appear on the overview with a link to the fix, in the panel's lan
 | `The agent GitHub CLI is not set.` | Set the agent's CLI on the GitHub card |
 | `The agent GitHub CLI was not found.` | Set the wrapper's absolute path, or a command name on `PATH` |
 | `The agent GitHub CLI cannot read its account` | Sign the wrapper in with `auth login` |
-| `@… cannot read …` or `@… cannot push to …` | Give the agent account write access to the repository |
+| `@… cannot read …` or `@… cannot push to …` | Give the agent account write access to that repository |
 | `The GitHub Source names no repository.` | Set the repository, `owner/name`, on the GitHub card |
 | A setup problem names one repository (`GET state` → `setup.problems`) | Fix that repository (write access, CLI) on its card; the other Sources keep polling |
 | `dsh: warning: 1 entry did not activate` with `schedule (…): StorageError: unit 'schedule': stored version 2 != expected 1` | The home's schedule storage was upgraded by a newer DSH than this profile runs. Disable the `schedule` and `ui-schedule` entries in the profile's `cordis.patch.yml`, or run the profile on the same DSH version as the GUI that wrote the storage. The profile's Panels then have no schedule page; other profiles' schedules are unaffected. |
