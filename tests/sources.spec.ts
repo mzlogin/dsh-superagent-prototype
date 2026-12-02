@@ -79,13 +79,10 @@ const refused = (status: number, text: string) => commandError({ stderr: `gh: ${
 function github(h: ReturnType<typeof host>, routes: Record<string, unknown>): string[] {
   const reads: string[] = []
   vi.spyOn(h.commands, 'run').mockImplementation(async (_program, args) => {
-    const request = args[1]!.replace(/^repos\/acme\/widgets\//, '')
-    // The mention search is an extra read of its own; most tests assert the reads a notification round makes, so it is
-    // recorded separately (see the mention recovery test) and defaults to no results.
-    if (!request.startsWith('search/issues')) reads.push(request)
-    const path = request.split('?')[0]!
+    reads.push(args[1]!.replace(/^repos\/acme\/widgets\//, ''))
+    const path = reads.at(-1)!.split('?')[0]!
     const list = /\/(comments|reviews|statuses)$/.test(path) ? [] : refused(404, 'Not Found')
-    const route = routes[path] ?? (path === 'search/issues' ? { items: [] } : path.endsWith('/check-runs') ? { check_runs: [] } : list)
+    const route = routes[path] ?? (path.endsWith('/check-runs') ? { check_runs: [] } : list)
     const value: unknown = typeof route === 'function' ? (route as () => unknown)() : route
     if (value instanceof Error) throw value
     if (args.includes('--include')) return `HTTP/2.0 200 OK\r\nX-Poll-Interval: 60\r\n\r\n${JSON.stringify(value)}`
@@ -711,22 +708,6 @@ describe('github source', () => {
       get commands(): never { throw new Error('read an Issue as a pull request') } } as unknown as SourceContext
     await pollTicketPulls(fromIssue)
   })
-  it('recovers a mention through the search API when the notification feed lost it', async () => {
-    const h = host()
-    h.store.set('github-since', '2026-09-08T00:00:00.000Z')
-    h.store.set('github-mentions-since', '2026-09-08T00:00:00.000Z')
-    // GitHub delivered no notification for this Issue; the search still names it because its body mentions the agent.
-    github(h, {
-      notifications: [],
-      'search/issues': { items: [{ number: 12, updated_at: '2026-09-09T00:00:00Z', pull_request: null }] },
-      'issues/12': issue(12, { body: '@agent-bot please fix the login' }),
-      'issues/12/comments': [],
-    })
-    await pollRound(h)
-    expect(h.receive).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('please fix the login') }))
-    expect(h.store.get('github-mentions-since')).toBeDefined()
-    h.store.close()
-  })
   it('takes in the description of a notified PR someone opened since the cursor, as a new PR\'s stream does', async () => {
     const h = host()
     h.store.set('github-since', '2026-09-08T00:00:00.000Z')
@@ -816,9 +797,7 @@ describe('github source', () => {
       // Rounds fail, succeed, fail, fail: only the last two in a row make the error. A round reads through a Commands of its own.
       const outcomes = [false, true, false, false]
       let round = 0
-      const run = vi.spyOn(Commands.prototype, 'run').mockImplementation(async (_program, args) => {
-        // The mention search is a separate read; this test counts notification rounds only.
-        if (String((args as string[] | undefined)?.[1] ?? '').startsWith('search/issues')) return JSON.stringify({ items: [] })
+      const run = vi.spyOn(Commands.prototype, 'run').mockImplementation(async () => {
         if (!outcomes[round++]) throw refused(502, 'Bad Gateway')
         return 'HTTP/2.0 200 OK\r\n\r\n[]'
       })
