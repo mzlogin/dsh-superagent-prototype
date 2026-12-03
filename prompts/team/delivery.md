@@ -4,6 +4,7 @@ After-only evidence is incomplete.
 Use actual application captures, not a mockup presented as the previous implementation, and do not expose private Feishu content or credentials.
 Refresh the comparison when later UI changes make it stale.
 If a real baseline capture is unavailable, state the missing evidence and limitation honestly, keep the handoff incomplete, and do not claim the UI PR is ready.
+Attach that evidence with `gh`'s `--attach` flag on the command that writes the description, for example `gh pr create --body-file <file> --attach '<file>#Before' --attach '<file>#After'`, or `gh pr edit <number> --attach '<file>#<alt text>'` once the PR exists; reference each image in the body as `![Before](./before.png)` so the flag rewrites the reference to the uploaded URL. When an image belongs in a discussion, attach it the same way with `gh pr comment` or `gh issue comment`. Any equivalent way that leaves an image URL GitHub renders is acceptable; never leave a local path or a placeholder URL in GitHub text.
 Workers capture and verify the comparison; the orchestrator checks the reported evidence before delivering a ready result.
 
 Request the reviews that the matched rules, the assignment, these prompts or repository instructions ask for.
