@@ -13,11 +13,18 @@ interface Jobs {
   kill(id: string, caller: string, reason?: string): unknown
   readonly events: { subscribe(filter: { owner: string }, listener: (event: { type: string }) => void): () => void }
 }
-/** What the Executor uses of DSH's subagents: joining a worker's subagents that work, its subagents, and releasing them. */
+/**
+ * What the Executor uses of DSH's subagents: joining a worker's subagents that work, listing them, and releasing them.
+ * DSH 0.2.2 renamed the methods (`waitForTreeWork`, `listDescendants`, `drainDescendants`); the older names stay supported
+ * so a profile on either release can stop a worker.
+ */
 interface Subagents {
-  waitForChildren(parent: Agent): Promise<boolean>
-  listChildren(parentSessionId: string): Promise<readonly { id: string }[]>
-  drainChildren(parent: Agent, childIds: readonly string[]): Promise<void>
+  waitForTreeWork?(root: Agent): Promise<boolean>
+  waitForChildren?(parent: Agent): Promise<boolean>
+  listDescendants?(rootSessionId: string, signal?: AbortSignal): Promise<readonly { id?: string }[]>
+  listChildren?(parentSessionId: string): Promise<readonly { id: string }[]>
+  drainDescendants?(parents: readonly Agent[]): Promise<void>
+  drainChildren?(parent: Agent, childIds: readonly string[]): Promise<void>
 }
 /** How long a stop waits for a killed job to end, collecting its end so the worker is not woken to hear of it. */
 const KILL_WAIT_MS = 10_000
@@ -49,7 +56,9 @@ const joins = new WeakMap<Agent, Promise<boolean>>()
 function childrenEnd(subagents: Subagents, agent: Agent): Promise<boolean> {
   let join = joins.get(agent)
   if (!join) {
-    join = subagents.waitForChildren(agent).finally(() => { joins.delete(agent) })
+    // 0.2.2 joins the work of the whole tree; earlier releases join the children.
+    const wait = subagents.waitForTreeWork?.(agent) ?? subagents.waitForChildren?.(agent) ?? Promise.resolve(false)
+    join = wait.finally(() => { joins.delete(agent) })
     joins.set(agent, join)
   }
   return join
@@ -145,15 +154,24 @@ export async function collectJob(ctx: Context, sessionId: string, job: { id: str
 export async function stopSubagents(ctx: Context, agent: Agent, keepInbox = false): Promise<void> {
   const subagents = subagentsOf(ctx)
   if (!subagents) return
-  // The catalog lists every subagent the Session had; one that ended has no agent.
-  const live = (await subagents.listChildren(agent.id)).map(child => child.id).filter(id => ctx.agents.get(id as SessionId))
-  if (!live.length) return
-  try { await until(subagents.drainChildren(agent, live), undefined, DRAIN_LIMIT_MS) }
-  finally {
-    if (agent.status !== 'idle') cancelled.add(agent)
-    agent.cancel({ kind: 'user' }, { keepInbox })
-    await until(agent.whenIdle(), undefined, DRAIN_LIMIT_MS)
+  // 0.2.2 drains the tree without listing it; earlier releases list the children first and skip a worker without live ones.
+  const drainTree = subagents.drainDescendants
+  if (!drainTree) {
+    const listed = (await subagents.listChildren?.(agent.id) ?? []).map(child => child.id).filter(id => ctx.agents.get(id as SessionId))
+    if (!listed.length) return
+    try { await until(subagents.drainChildren?.(agent, listed) ?? Promise.resolve(), undefined, DRAIN_LIMIT_MS) }
+    finally { release(agent, keepInbox) }
+    return
   }
+  try { await until(drainTree.call(subagents, [agent]), undefined, DRAIN_LIMIT_MS) }
+  finally { release(agent, keepInbox) }
+}
+
+/** Cancel the turn a release of subagents woke, after the bounded release, keeping the inbox when asked. */
+async function release(agent: Agent, keepInbox: boolean): Promise<void> {
+  if (agent.status !== 'idle') cancelled.add(agent)
+  agent.cancel({ kind: 'user' }, { keepInbox })
+  await until(agent.whenIdle(), undefined, DRAIN_LIMIT_MS)
 }
 
 /**
@@ -179,7 +197,9 @@ async function stillRunning(ctx: Context, sessionId: string): Promise<boolean> {
   const agent = ctx.agents.get(sessionId as SessionId)
   const subagents = subagentsOf(ctx)
   if (!agent || !subagents) return false
-  return (await subagents.listChildren(agent.id)).some(child => ctx.agents.get(child.id as SessionId) !== undefined)
+  const entries = subagents.listDescendants ? await subagents.listDescendants(agent.id)
+    : subagents.listChildren ? await subagents.listChildren(agent.id) : []
+  return entries.some(child => child.id !== undefined && ctx.agents.get(child.id as SessionId) !== undefined)
 }
 
 /** The messages of stop failures, flattening the aggregates `killJobs` and DSH report. */

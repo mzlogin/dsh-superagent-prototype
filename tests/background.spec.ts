@@ -96,3 +96,11 @@ it('reports a job that still runs after its kill failed, naming the cause', asyn
   const ctx = { get: (name: string) => name === 'jobs' ? jobs : undefined, agents: { get: () => undefined } } as unknown as Context
   await expect(stopBackground(ctx, 'worker-t1', 'ticket ended')).rejects.toThrow('stop refused')
 })
+
+it('releases subagents through the DSH 0.2.2 methods', async () => {
+  const agent = { id: 'worker-t1', status: 'idle', whenIdle: async () => {}, cancel: vi.fn() } as unknown as Agent
+  const subagents = { drainDescendants: vi.fn(async () => {}), listDescendants: async () => [{ id: 'child-1' }] }
+  const ctx = { get: (name: string) => name === 'subagents' ? subagents : undefined, agents: { get: () => agent } } as unknown as Context
+  await stopSubagents(ctx, agent)
+  expect(subagents.drainDescendants).toHaveBeenCalledWith([agent])
+})
