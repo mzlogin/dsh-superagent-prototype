@@ -113,7 +113,11 @@ export async function killJobs(ctx: Context, sessionId: string, reason: string, 
   const failures: unknown[] = []
   // The waits start before the kills, so each end counts as collected.
   const collected = live.map(job => jobs!.wait(job.id, KILL_WAIT_MS, sessionId).catch(() => undefined))
-  for (const job of live) try { jobs!.kill(job.id, sessionId, reason) } catch (error) { failures.push(error) }
+  for (const job of live) try { jobs!.kill(job.id, sessionId, reason) } catch (error) {
+    // The job may have settled or been removed between the list and the kill; only one that still runs is a failure.
+    const left = jobs!.list(sessionId).find(other => other.id === job.id)
+    if (left && running(left.status)) failures.push(error)
+  }
   await Promise.all(collected)
   if (failures.length) throw new AggregateError(failures, `Killing the shell jobs of ${sessionId} failed`)
 }
@@ -161,5 +165,25 @@ export async function stopBackground(ctx: Context, sessionId: string, reason: st
   await killJobs(ctx, sessionId, reason).catch((error: unknown) => { failures.push(error) })
   const agent = ctx.agents.get(sessionId as SessionId)
   if (agent) await stopSubagents(ctx, agent, keepInbox).catch((error: unknown) => { failures.push(error) })
-  if (failures.length) throw new AggregateError(failures, `Stopping the background work of ${sessionId} failed`)
+  if (!failures.length) return
+  // A job or subagent that ended or vanished before its stop is stopped already; report only work that still runs.
+  const left = await stillRunning(ctx, sessionId).catch(() => true)
+  if (!left) return
+  throw new AggregateError(failures, `Stopping the background work of ${sessionId} failed: ${causes(failures)}`)
+}
+
+/** Whether anything of the worker still runs: a shell job it owns, or a live subagent. */
+async function stillRunning(ctx: Context, sessionId: string): Promise<boolean> {
+  const jobs = registry(ctx)
+  if (jobs && owned(jobs, sessionId).length) return true
+  const agent = ctx.agents.get(sessionId as SessionId)
+  const subagents = subagentsOf(ctx)
+  if (!agent || !subagents) return false
+  return (await subagents.listChildren(agent.id)).some(child => ctx.agents.get(child.id as SessionId) !== undefined)
+}
+
+/** The messages of stop failures, flattening the aggregates `killJobs` and DSH report. */
+function causes(failures: readonly unknown[]): string {
+  const flat = failures.flatMap(error => error instanceof AggregateError ? [...error.errors] : [error])
+  return flat.map(error => String(error)).filter(Boolean).join('; ')
 }

@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { expect, it, vi } from 'vitest'
-import { stopSubagents, untilQuiet } from '../src/executor/background.ts'
+import { stopBackground, stopSubagents, untilQuiet } from '../src/executor/background.ts'
 import { jobRegistry } from './fixtures/host.ts'
 
 /** A context with DSH's job registry and subagents, and an idle worker agent with one live subagent, `child-1`. */
@@ -74,4 +74,25 @@ it('gives up a release of subagents that does not end within 10 seconds, and can
     await stopping
   } finally { vi.useRealTimers() }
   expect(agent.cancel).toHaveBeenCalledWith({ kind: 'user' }, { keepInbox: false })
+})
+
+it('treats a job that ended before its kill as already stopped', async () => {
+  const { ctx, agent, jobs } = setup(async () => false)
+  // Its subagent is not live in this test; only the job's end matters.
+  ;(ctx as unknown as { agents: { get: (id: string) => unknown } }).agents = { get: id => id === 'worker-t1' ? agent : undefined }
+  const id = jobs.run('worker-t1')
+  // The list sees the job running, but it settles by the time the kill reaches it, as a Ticket ends.
+  jobs.service.kill.mockImplementationOnce(() => { queueMicrotask(() => jobs.end(id, 'killed')); throw new Error(`unknown job ${id}`) })
+  await expect(stopBackground(ctx, 'worker-t1', 'ticket ended')).resolves.toBeUndefined()
+})
+
+it('reports a job that still runs after its kill failed, naming the cause', async () => {
+  const jobs = {
+    list: () => [{ id: 'bash-1', owner: 'worker-t1', status: 'running' }],
+    wait: async () => ({ status: 'running' }),
+    kill: () => { throw new Error('stop refused') },
+    events: { subscribe: () => () => {} },
+  }
+  const ctx = { get: (name: string) => name === 'jobs' ? jobs : undefined, agents: { get: () => undefined } } as unknown as Context
+  await expect(stopBackground(ctx, 'worker-t1', 'ticket ended')).rejects.toThrow('stop refused')
 })
