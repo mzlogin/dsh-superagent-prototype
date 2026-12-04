@@ -154,15 +154,20 @@ export async function collectJob(ctx: Context, sessionId: string, job: { id: str
 export async function stopSubagents(ctx: Context, agent: Agent, keepInbox = false): Promise<void> {
   const subagents = subagentsOf(ctx)
   if (!subagents) return
-  // 0.2.2 drains the tree without listing it; earlier releases list the children first and skip a worker without live ones.
-  const drainTree = subagents.drainDescendants
-  if (!drainTree) {
+  // A service with the old methods drains the listed children; 0.2.2 drains the tree, which needs no ids, but the
+  // listing still distinguishes a worker without live subagents from one whose release would wake its turn.
+  const drainChildren = subagents.drainChildren
+  if (drainChildren) {
     const listed = (await subagents.listChildren?.(agent.id) ?? []).map(child => child.id).filter(id => ctx.agents.get(id as SessionId))
     if (!listed.length) return
-    try { await until(subagents.drainChildren?.(agent, listed) ?? Promise.resolve(), undefined, DRAIN_LIMIT_MS) }
+    try { await until(drainChildren.call(subagents, agent, listed), undefined, DRAIN_LIMIT_MS) }
     finally { release(agent, keepInbox) }
     return
   }
+  const drainTree = subagents.drainDescendants
+  if (!drainTree) return
+  const entries = await subagents.listDescendants?.(agent.id).catch(() => undefined)
+  if (entries && !entries.some(child => child.id !== undefined && ctx.agents.get(child.id as SessionId))) return
   try { await until(drainTree.call(subagents, [agent]), undefined, DRAIN_LIMIT_MS) }
   finally { release(agent, keepInbox) }
 }
