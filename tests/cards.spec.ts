@@ -83,7 +83,7 @@ const RULES: [rule: string, file: string, says: string[], gone?: string[]][] = [
   ['An Executor asks through human_action and clears the question explicitly', 'handoff-worker', ['human_action:null or a ready report clears it', 'state may remain progress']],
   ['The main Session investigates nothing outside an assessment', 'dispatch', ['Outside proactive assessment, do not follow context references']],
   ['A UI change carries before-and-after evidence, as a delivery requirement the team can change', 'team/delivery',
-    ['PR description must contain BOTH Before and After visual evidence', 'same scenario, viewport, theme and relevant UI state', 'After-only evidence is incomplete',
+    ['PR description written at opening must contain BOTH Before and After visual evidence', 'same scenario, viewport, theme and relevant UI state', 'After-only evidence is incomplete',
       'not a mockup presented as the previous implementation', 'baseline and changed revision identified', 'do not claim the UI PR is ready']],
   ['Human attention is limited', 'team/communication', ['Human attention is limited']],
   ['Each automated reviewer gets at most three rounds per PR', 'team/communication', ['at most three review rounds per PR from each automated reviewer']],

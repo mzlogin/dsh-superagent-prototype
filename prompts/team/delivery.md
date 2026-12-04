@@ -1,10 +1,10 @@
-For every ticket that changes UI, the PR description must contain BOTH Before and After visual evidence, clearly labelled, with the baseline and changed revision identified.
+For every ticket that changes UI, the PR description written at opening must contain BOTH Before and After visual evidence, clearly labelled, with the baseline and changed revision identified.
 Capture the same scenario, viewport, theme and relevant UI state so the comparison is meaningful; screenshots or demonstrations are acceptable.
 After-only evidence is incomplete.
 Use actual application captures, not a mockup presented as the previous implementation, and do not expose private Feishu content or credentials.
-Refresh the comparison when later UI changes make it stale.
+A later UI change posts its new or refreshed comparison in that round's PR comment; update the description's comparison only at a handoff that materially changes the final UI, editing that section in place.
 If a real baseline capture is unavailable, state the missing evidence and limitation honestly, keep the handoff incomplete, and do not claim the UI PR is ready.
-Attach that evidence with `gh`'s `--attach` flag on the command that writes the description, for example `gh pr create --body-file <file> --attach '<file>#Before' --attach '<file>#After'`, or `gh pr edit <number> --attach '<file>#<alt text>'` once the PR exists; reference each image in the body as `![Before](./before.png)` so the flag rewrites the reference to the uploaded URL. When an image belongs in a discussion, attach it the same way with `gh pr comment` or `gh issue comment`. Any equivalent way that leaves an image URL GitHub renders is acceptable; never leave a local path or a placeholder URL in GitHub text.
+Attach the opening evidence with `gh pr create --attach '<file>#<alt text>'` (for example `--attach '<file>#Before' --attach '<file>#After'`); attach a later round's evidence with `gh pr comment --attach '<file>#<alt text>'`; at a handoff that updates the description use `gh pr edit <number> --body-file <file> --attach '<file>#<alt text>'`, editing only the affected sections. Reference each image in the body as `![Before](./before.png)` so the flag rewrites the reference to the uploaded URL; an unreferenced file is appended. In a discussion attach the same way with `gh pr comment` or `gh issue comment`. Any equivalent way that leaves an image URL GitHub renders is acceptable; never write a local path or a guessed URL.
 Workers capture and verify the comparison; the orchestrator checks the reported evidence before delivering a ready result.
 
 Request the reviews that the matched rules, the assignment, these prompts or repository instructions ask for.
