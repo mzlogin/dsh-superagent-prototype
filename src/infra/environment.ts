@@ -97,7 +97,33 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
   ].join('\n')
   const run = (program: string): string => `${withoutShims}\nexec ${shellQuote(program)} "$@"`
   const fail = (message: string): string => `echo ${shellQuote(message)} >&2\nexit 1`
-  await shim('gh', run(github.cli))
+  // The main Session delivers through orchestrator_reply only; a GitHub write from its shell would duplicate the comment.
+  // Workers keep their ticket-PR writes, so the guard applies only to a Session id that starts with `orchestrator-`.
+  const ghWriteGuard = [
+    'case "${DSH_SESSION_ID:-}" in',
+    '  orchestrator-*)',
+    '    blocked=',
+    '    case " $* " in',
+    '      *" issue comment "*|*" issue edit "*|*" issue create "*|*" issue close "*|*" issue reopen "*|*" issue delete "*) blocked=1;;',
+    '      *" pr comment "*|*" pr edit "*|*" pr create "*|*" pr merge "*|*" pr review "*|*" pr close "*|*" pr reopen "*|*" pr ready "*|*" pr lock "*|*" pr unlock "*) blocked=1;;',
+    '    esac',
+    '    if [ "$1" = "api" ]; then',
+    '      method=',
+    '      for arg in "$@"; do',
+    '        case "$arg" in',
+    '          --method|-X) method=next;;',
+    '          --input|--raw-field|-F|-f|--field) blocked=1;;',
+    '          *) if [ "$method" = "next" ]; then method=; case "$arg" in GET|get) ;; *) blocked=1;; esac; fi;;',
+    '        esac',
+    '      done',
+    '    fi',
+    '    if [ -n "$blocked" ]; then',
+    '      echo "The orchestrator delivers to a Source only through orchestrator_reply; gh $1 $2 is blocked in this Session." >&2',
+    '      exit 1',
+    '    fi;;',
+    'esac',
+  ].join('\n')
+  await shim('gh', `${ghWriteGuard}\n${run(github.cli)}`)
   await shim('lark-cli', feishu ? run(feishu.cli) : fail('lark-cli is unavailable: this installation has no Feishu bot.'))
   for (const name of new Set(blockedCommands.filter(name => !WORKER_COMMANDS.includes(name)))) {
     await shim(name, fail(`${name} is blocked in this installation; use gh, which acts as ${github.login}.`))
