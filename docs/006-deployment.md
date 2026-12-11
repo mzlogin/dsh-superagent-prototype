@@ -204,7 +204,23 @@ Setup must succeed before polling or work starts. Overview lists missing require
    A clone is retried on a network failure, once per lock, so two Tickets for a new repository do not clone it twice.
 
    It names no repository, so adding a Source needs no edit here. A team whose clones live elsewhere writes its own command that picks the clone by `DSH_SUPERAGENT_GITHUB_REPOSITORY`, such as a `case` with one branch per repository; the panel marks the repositories the text does not name. An empty command gives each Ticket an empty directory. List personal CLIs, such as one signed in to your own account, as blocked commands.
+
 4. **Prompts.** Set the team sections: the GitHub disclosure line, review bots, the commit author and the auto-merge condition.
+
+### Verification in each repository
+
+The Delivery requirements decide which evidence a change needs. A repository adds its app-specific commands, representative states and exceptions in a `## Verification` section of its `AGENTS.md`, which Executors already read:
+
+```md
+## Verification
+App type: iOS
+Default: behavior-first (after-only for new behavior; before/after for a visual regression)
+Build/test: `xcodebuild …`; `…`
+UI capture: simulator or device commands; representative states, viewport and theme
+Visual acceptance: before/after only for a visual regression or when the issue asks
+```
+
+Keep it short: how to build and test, how to capture the app, which states matter, and what counts as UI for this repository.
 
 ### Backup proxy
 

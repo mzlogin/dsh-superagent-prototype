@@ -1,11 +1,13 @@
-For every ticket that changes UI, the PR description written at opening must contain BOTH Before and After visual evidence, clearly labelled, with the baseline and changed revision identified.
-Capture the same scenario, viewport, theme and relevant UI state so the comparison is meaningful; screenshots or demonstrations are acceptable.
-After-only evidence is incomplete.
-Use actual application captures, not a mockup presented as the previous implementation, and do not expose private Feishu content or credentials.
-A later UI change posts its new or refreshed comparison in that round's PR comment; update the description's comparison only at a handoff that materially changes the final UI, editing that section in place.
-If a real baseline capture is unavailable, state the missing evidence and limitation honestly, keep the handoff incomplete, and do not claim the UI PR is ready.
-Attach the opening evidence with `gh pr create --attach '<file>#<alt text>'` (for example `--attach '<file>#Before' --attach '<file>#After'`); attach a later round's evidence with `gh pr comment --attach '<file>#<alt text>'`; at a handoff that updates the description use `gh pr edit <number> --body-file <file> --attach '<file>#<alt text>'`, editing only the affected sections. Reference each image in the body as `![Before](./before.png)` so the flag rewrites the reference to the uploaded URL; an unreferenced file is appended. In a discussion attach the same way with `gh pr comment` or `gh issue comment`. Any equivalent way that leaves an image URL GitHub renders is acceptable; never write a local path or a guessed URL.
-Workers capture and verify the comparison; the orchestrator checks the reported evidence before delivering a ready result.
+Verify with the least evidence that convincingly shows the requested behavior is correct; follow an explicit comparison request:
+- Refactor, backend, configuration, documentation or pure logic: build, type checks, tests or logs; no UI capture.
+- New behavior, or new UI without a meaningful old state, show it with steps or an automated check; after-only is enough, and before is not required.
+- Visual defect or regression whose baseline is the old behavior: before and after, same scenario, viewport, theme and state, labelled with its revision.
+- Anything else: the cheapest check that shows the change; a before capture only when it explains the delta.
+If unsure, choose the cheaper tier and state why it suffices; do not default to before/after. Each round verifies its delta; the final handoff verifies the complete state.
+Use real captures, not mockups; never expose private Feishu content or credentials. Prefer automated checks and recorded demonstrations; one representative state suffices.
+If acceptance evidence is unavailable, state the limitation; keep the handoff incomplete only when that evidence is needed. A later round's evidence goes in its comment; update the description only at a material handoff, in place.
+Attach evidence with `--attach '<file>#<alt text>'` on `gh pr create` (opening body), `gh pr comment` (round), or `gh pr edit --body-file` only when a handoff updates the description; reference it as `![Before](./before.png)` so the flag rewrites the path, and unreferenced files are appended. `gh issue comment` works the same. Any rendered-URL method is acceptable; never use a local path or guessed URL.
+Workers capture and verify the evidence; the orchestrator checks it before delivering a ready result.
 
 Request the reviews that the matched rules, the assignment, these prompts or repository instructions ask for.
 Never enable auto-merge as the agent account, so the agent does not merge its own work: enable it only with the merge CLI this section names, as `<merge CLI> pr merge <number> --auto --merge --match-head-commit <sha> --repo $DSH_SUPERAGENT_GITHUB_REPOSITORY`.
