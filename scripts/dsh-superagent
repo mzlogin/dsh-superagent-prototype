@@ -8,6 +8,7 @@ and 3 when it runs and waits for setup. A restart fixes neither 2 nor 3: they ne
 
 import argparse
 import fcntl
+import http.cookiejar
 import json
 import os
 from pathlib import Path
@@ -78,19 +79,52 @@ def processes(profile):
     return found + [pid] if pid not in found and running(pid, profile) else found
 
 
-def state(url):
+def token_of(profile):
+    """Return the launch token from the profile's newest service log, if one is present."""
+    logs = sorted(ARTIFACTS.glob(f'dsh-superagent-{profile}-*.log'), key=lambda path: path.stat().st_mtime)
+    for log in reversed(logs):
+        try:
+            matches = re.findall(r'[?&]token=([A-Za-z0-9_-]+)', log.read_text(errors='replace'))
+        except OSError:
+            continue
+        if matches:
+            return matches[-1]
+    return None
+
+
+def read_state(response):
+    """Parse a management API state response into the fields status reports."""
+    value = json.load(response)
+    # Keys omitted by another version read as empty so the service is not mistaken for unreachable.
+    health, setup = value.get('health') or {}, value.get('setup') or {}
+    entries = {name: entry if isinstance(entry, dict) else {} for name, entry in health.items()}
+    return {'health': {name: entry.get('state') for name, entry in entries.items()},
+            'errors': {name: str(entry.get('detail', '')) for name, entry in entries.items() if entry.get('state') == 'error'},
+            'setup': setup.get('problem'), 'feishu': setup.get('feishuProblem')}
+
+
+def state(url, profile=None):
     """Fetch health and setup status from the management API, or return None if unreachable."""
     request = urllib.request.Request(url.rstrip('/') + '/orchestrator/api/state',
                                      headers={'x-orchestrator-request': '1'})
     try:
         with urllib.request.urlopen(request, timeout=2) as response:
-            value = json.load(response)
-        # Keys omitted by another version read as empty so the service is not mistaken for unreachable.
-        health, setup = value.get('health') or {}, value.get('setup') or {}
-        entries = {name: entry if isinstance(entry, dict) else {} for name, entry in health.items()}
-        return {'health': {name: entry.get('state') for name, entry in entries.items()},
-                'errors': {name: str(entry.get('detail', '')) for name, entry in entries.items() if entry.get('state') == 'error'},
-                'setup': setup.get('problem'), 'feishu': setup.get('feishuProblem')}
+            return read_state(response)
+    except urllib.error.HTTPError as error:
+        # DSH 0.3 authenticates Web requests; exchange the launch token for a browser Cookie.
+        if error.code != 401 or profile is None:
+            return None
+        token = token_of(profile)
+        if token is None:
+            return None
+        try:
+            jar = http.cookiejar.CookieJar()
+            opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+            opener.open(urllib.request.Request(f'{url.rstrip("/")}/?token={token}'), timeout=2).close()
+            with opener.open(request, timeout=2) as response:
+                return read_state(response)
+        except (OSError, ValueError, AttributeError, http.cookiejar.LoadError):
+            return None
     except (OSError, ValueError, AttributeError):
         return None
 
@@ -121,7 +155,7 @@ def outcome(pids, current):
 
 def status(args):
     pids = processes(args.profile)
-    current = state(args.url) if pids else None
+    current = state(args.url, args.profile) if pids else None
     print(json.dumps({'pids': pids, 'cwd': str(ROOT), 'url': args.url,
                       'manually_stopped': stopped(args.profile), 'health': current and current['health'],
                       'errors': current and current['errors'], 'setup': current and current['setup'],
@@ -167,7 +201,7 @@ def start(args):
             raise RuntimeError('Both dsh and tmux must be on PATH.')
         exists = subprocess.run(['tmux', 'has-session', '-t', '=' + session],
                                 capture_output=True).returncode == 0
-        if state(args.url) is not None:
+        if state(args.url, args.profile) is not None:
             raise RuntimeError('An existing orchestrator answers at this URL; refusing duplicate startup.')
         stamp = time.strftime('%Y%m%d-%H%M%S')
         log = ARTIFACTS / f'dsh-superagent-{args.profile}-{stamp}-{os.getpid()}.log'
@@ -189,7 +223,7 @@ def start(args):
     (control(args.profile) / 'manually-stopped').unlink(missing_ok=True)
     deadline = time.monotonic() + args.timeout
     while time.monotonic() < deadline:
-        current = state(args.url)
+        current = state(args.url, args.profile)
         if processes(args.profile) and runtime_up(current):
             code = status(args)
             if current['setup']:
