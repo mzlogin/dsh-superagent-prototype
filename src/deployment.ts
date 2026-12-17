@@ -12,7 +12,26 @@ import { SetupError } from './setup.ts'
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 const absolute = (description: string) => s.string().pattern(/^\//).description(`${description} Absolute path.`)
 /** Plugin configuration of the dsh-superagent entry. Volatile fields apply without a restart because dsh-superagent reads them on each use; changing `stateDir` remounts the plugin. */
-export const Config = s.object({
+export interface DeploymentConfig {
+  stateDir: string
+  promptMaxChars: Volatile<number>
+  admissionContextMaxPages: Volatile<number>
+  admissionContextTimeoutMs: Volatile<number>
+  backupProxy: Volatile<string>
+}
+interface DeploymentConfigInput {
+  stateDir?: string
+  promptMaxChars?: number | null
+  admissionContextMaxPages?: number | null
+  admissionContextTimeoutMs?: number | null
+  backupProxy?: string | null
+}
+/** The portable shape of the plugin's schema export; its runtime value is the Schemastery schema below. */
+export interface ConfigSchema {
+  (data?: DeploymentConfigInput | null): DeploymentConfig
+  readonly dict?: Record<string, unknown>
+}
+export const Config: ConfigSchema = s.object({
   stateDir: absolute('Directory for the database, locks, worker shims, the agent\'s git configuration and, by default, the ticket directories.').required(),
   promptMaxChars: s.number().min(LIMITS.promptMaxChars.min).max(LIMITS.promptMaxChars.max).step(1).default(100000)
     .description('Largest saved prompt configuration, in characters.').volatile(),
@@ -22,8 +41,7 @@ export const Config = s.object({
     .default(15000).description('Time limit of one context read during an assessment, in milliseconds.').volatile(),
   backupProxy: s.string().default('').pattern(/^(|(https?|socks5h?):\/\/[^\s]+)$/)
     .description('Optional proxy URL (http(s):// or socks5(h)://) tried once when a direct GitHub connection fails. Empty means always direct.').volatile(),
-})
-export type DeploymentConfig = ReturnType<typeof Config>
+}) as unknown as ConfigSchema
 export interface Machine {
   stateDir: string
   promptMaxChars: Volatile<number>
