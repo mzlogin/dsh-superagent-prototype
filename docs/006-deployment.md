@@ -84,6 +84,15 @@ The pinned version above is public; other versions must satisfy `engines.dsh` in
 
 The fourth command creates `~/.dsh/profiles/superagent` from the DeepSeek Harness Web template. The fifth installs this bundle. Set `DSH_HOME` to relocate the default `~/.dsh` directory.
 
+
+DSH 0.3.0-rc.3 turns Computer Use on by default on macOS and Windows. dsh-superagent does not expose the CUA tools; keep the native provider and its window previews off in a superagent profile by adding this to its `cordis.patch.yml` (or turn off **Computer use** under **Plugins → Built-in plugin settings**):
+
+```yaml
+- id: ui-cua
+  config:
+    enabled: false
+```
+
 Run the profile-creation command only for a new installation. If the profile already exists, that command replaces it and deletes its `cordis.patch.yml`, including machine configuration. Do not use it for upgrades.
 
 A profile installed by an earlier, single-repository build is upgraded in place: on its first start the schema 12 migration renames the `github` Source instance to `github-<owner>-<repo>`. Back up the state directory first (see Upgrade). The panel then lists that repository like any other and can add more.
