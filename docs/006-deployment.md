@@ -114,7 +114,11 @@ After the first start, edit machine limits in **Settings → Deployment** or the
 ```sh
 scripts/dsh-superagent start
 scripts/dsh-superagent status
+scripts/dsh-superagent open
+scripts/dsh-superagent url
 ```
+
+`open` prints the running service's launch-token URL and opens it in the default browser, which gives the browser DSH's Web Cookie; `url` only prints the URL. Both read the token from the newest service log, so they stay correct after a restart. Use `--profile` or `--url` for another profile or port.
 
 `start` runs `dsh --profile superagent` in tmux session `dsh-superagent`, or `dsh-<profile>` for another profile. It waits up to one minute for the runtime to become ready or report a setup requirement. On a first run it prints the missing setup information. It refuses duplicate instances, including ones started outside this script.
 

@@ -153,6 +153,27 @@ def outcome(pids, current):
     return PART_ERROR if part_errors(current) else 0
 
 
+def panel_url(args):
+    """Return the tokenized panel URL of the running service."""
+    if not processes(args.profile):
+        raise RuntimeError('dsh-superagent is not running.')
+    token = token_of(args.profile)
+    if token is None:
+        raise RuntimeError('No launch token found in the newest service log; start the service first.')
+    return f"{args.url.rstrip('/')}/?token={token}"
+
+
+def panel(args):
+    """Print the tokenized panel URL and, for `open`, hand it to the default browser."""
+    target = panel_url(args)
+    print(target, flush=True)
+    if args.action == 'open':
+        import webbrowser
+        if not webbrowser.open(target, new=2):
+            print('No browser could be opened; copy the URL above into one.')
+    return 0
+
+
 def status(args):
     pids = processes(args.profile)
     current = state(args.url, args.profile) if pids else None
@@ -242,7 +263,7 @@ def start(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['start', 'stop', 'restart', 'status'])
+    parser.add_argument('action', choices=['start', 'stop', 'restart', 'status', 'url', 'open'])
     parser.add_argument('--profile', default=os.environ.get('DSH_SUPERAGENT_PROFILE') or 'superagent',
                         help='DSH profile that loads dsh-superagent; its tmux session is dsh-<profile>.')
     parser.add_argument('--url', default=os.environ.get('DSH_SUPERAGENT_URL') or 'http://127.0.0.1:3082',
@@ -268,6 +289,8 @@ def main():
             return 0
         if args.action == 'status':
             return status(args)
+        if args.action in ('url', 'open'):
+            return panel(args)
         if args.action in ('stop', 'restart'):
             # Only a stop keeps automatic recovery off; a restart whose stop timed out leaves it on.
             stop(args, intentional=args.action == 'stop')
