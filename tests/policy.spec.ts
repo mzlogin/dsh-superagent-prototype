@@ -269,14 +269,19 @@ it('renames the variables a stored prepare command reads from earlier project na
   expect(settings.executor.prepare).toBe('git worktree add "$DSH_SUPERAGENT_DIR" -b "agent/${DSH_SUPERAGENT_NAME}" "refs/x/$DSH_SUPERAGENT_TICKET"')
 })
 
-it('checks every repository out of a clone under ~/src by default, so a new repository needs no prepare edit', () => {
+it('checks every repository out of a clone under ~/src with one outer retry, so retries do not multiply', () => {
   const prepare = SettingsSchema.parse({}).executor.prepare
   expect(prepare).toBe(DEFAULT_PREPARE)
   // One command for every repository: the clone path comes from the repository name and is cloned when missing.
   expect(prepare).toContain('repo="$HOME/src/${DSH_SUPERAGENT_GITHUB_REPOSITORY#*/}"')
-  expect(prepare).toContain('git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 clone "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "$repo"')
-  // A flaky fetch retries before the Ticket fails.
-  expect(prepare).toContain('until git -C "$repo" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch')
+  expect(prepare).toContain('git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 clone "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "$partial" || exit 1')
+  // A partial clone is disposable, but an existing path that is not a complete clone is never deleted.
+  expect(prepare).toContain('if [ -e "$repo" ]; then echo "$repo exists but is not a complete git clone; move it or choose another path" >&2; exit 1; fi')
+  expect(prepare).not.toContain('rm -rf "$partial" "$repo"')
+  // The Executor owns retries; the default script makes one clone and one fetch attempt.
+  expect(prepare).toContain('git -C "$repo" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch')
+  expect(prepare).not.toContain('sleep 10')
+  expect(prepare).not.toContain('sleep 15')
   expect(prepare).toContain('worktree add -b "agent/$DSH_SUPERAGENT_NAME" "$DSH_SUPERAGENT_DIR"')
   expect(prepare).not.toContain('acme/widgets')
   // An explicitly empty command still means an empty directory.

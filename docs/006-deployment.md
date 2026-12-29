@@ -95,7 +95,7 @@ DSH 0.4.0-rc.1 turns Computer Use on by default on macOS and Windows. dsh-supera
 
 Run the profile-creation command only for a new installation. If the profile already exists, that command replaces it and deletes its `cordis.patch.yml`, including machine configuration. Do not use it for upgrades.
 
-A profile installed by an earlier, single-repository build is upgraded in place: on its first start the schema 12 migration renames the `github` Source instance to `github-<owner>-<repo>`. Back up the state directory first (see Upgrade). The panel then lists that repository like any other and can add more.
+A profile installed by an earlier, single-repository build is upgraded in place: on its first start the schema 12 migration renames the `github` Source instance to `github-<owner>-<repo>`, and schema 13 replaces the earlier default prepare command with the single-attempt version below while leaving custom commands unchanged. Back up the state directory first (see Upgrade). The panel then lists that repository like any other and can add more.
 
 ## Machine configuration
 
@@ -188,33 +188,25 @@ Setup must succeed before polling or work starts. Overview lists missing require
    repo="$HOME/src/${DSH_SUPERAGENT_GITHUB_REPOSITORY#*/}"
    if [ ! -d "$repo/.git" ]; then
      mkdir -p "$(dirname "$repo")"
-     lock="$repo.clone"; n=0
+     lock="$repo.clone"; partial="$repo.dsh-clone"; n=0
      while ! mkdir "$lock" 2>/dev/null; do
        n=$((n + 1))
        [ "$n" -lt 60 ] || { echo "Another clone of $DSH_SUPERAGENT_GITHUB_REPOSITORY is still running" >&2; exit 1; }
        sleep 2
      done
-     trap 'rmdir "$lock" 2>/dev/null' EXIT
-     n=0
-     while [ ! -d "$repo/.git" ]; do
-       n=$((n + 1))
-       git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 clone "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "$repo" && break
-       rm -rf "$repo"
-       [ "$n" -lt 3 ] || { echo "git clone of $DSH_SUPERAGENT_GITHUB_REPOSITORY failed after $n attempts" >&2; exit 1; }
-       sleep 10
-     done
+     cleanup() { rm -rf "$partial"; rmdir "$lock" 2>/dev/null; }
+     trap cleanup EXIT; trap 'exit 1' HUP INT TERM
+     if [ -e "$repo" ]; then echo "$repo exists but is not a complete git clone; move it or choose another path" >&2; exit 1; fi
+     rm -rf "$partial"
+     git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 clone "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "$partial" || exit 1
+     mv "$partial" "$repo"
      rmdir "$lock"; trap - EXIT
    fi
-   n=0
-   until git -C "$repo" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET"; do
-     n=$((n + 1))
-     [ "$n" -lt 3 ] || { echo "git fetch of $DSH_SUPERAGENT_GITHUB_REPOSITORY failed after $n attempts" >&2; exit 1; }
-     sleep 15
-   done
+   git -C "$repo" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET" || exit 1
    git -C "$repo" worktree add -b "agent/$DSH_SUPERAGENT_NAME" "$DSH_SUPERAGENT_DIR" "refs/dsh-superagent/$DSH_SUPERAGENT_TICKET"
    ```
 
-   A clone is retried on a network failure, once per lock, so two Tickets for a new repository do not clone it twice.
+   The command makes one clone and one fetch attempt. The Executor owns retries, so it can switch the whole command to the backup proxy once without multiplying retries outside it. A clone lock still keeps two Tickets for a new repository from cloning it twice; the clone goes to a partial directory and is moved into place only on success.
 
    It names no repository, so adding a Source needs no edit here. A team whose clones live elsewhere writes its own command that picks the clone by `DSH_SUPERAGENT_GITHUB_REPOSITORY`, such as a `case` with one branch per repository; the panel marks the repositories the text does not name. An empty command gives each Ticket an empty directory. List personal CLIs, such as one signed in to your own account, as blocked commands.
 
@@ -239,9 +231,15 @@ Keep it short: how to build and test, how to capture the app, which states matte
 
 Set one backup proxy for the whole deployment in **Settings → Deployment → Network**, such as
 `http://127.0.0.1:7890` or `socks5h://127.0.0.1:1080`; the plugin configuration key is `backupProxy`. Direct
-connections stay the default: when an operation fails on the network, the same operation is retried once through the
-proxy. This covers the setup probes, every `gh` call (polling, replies, assessments) and the prepare command of any
-Ticket. Leave it empty to always connect directly.
+connections stay the default: when an operation fails on the network, the same operation is retried once through the proxy.
+Setup probes and superagent's own commands also retry a timeout. This covers the setup probes, superagent's own `gh` calls
+(polling, replies, assessments), the prepare command of any Ticket, and the worker shims for `gh` and network-capable `git`
+commands. Deterministic failures such as HTTP 401/403/404 or a missing repository are not retried. Leave the proxy empty to always connect directly.
+
+The prepare command has a 10-minute overall budget. While a backup proxy is configured, its direct attempt gets at most 4 minutes,
+leaving the rest for the proxy retry; without a proxy it may use the full budget and retry once directly after a transport failure.
+Worker `gh` calls and network git commands such as clone, fetch, pull, push, ls-remote, remote update, submodule update, and lfs
+fetch/pull/push retry once through the proxy after a transport failure. Local git commands skip that wrapper.
 
 The prepare command receives the address as `DSH_SUPERAGENT_GITHUB_PROXY`, so a command that talks to GitHub through
 something else than git or gh can use it too (`https_proxy="$DSH_SUPERAGENT_GITHUB_PROXY"`); the automatic retry
@@ -323,7 +321,7 @@ Setup verifies the GitHub repository and the agent's push access, writes the wor
 
 The process environment that setup writes:
 
-- **Command shims** in `<stateDir>/worker-bin`, first on `PATH`: `gh` runs the agent's CLI; `lark-cli` runs the bot's CLI; blocked commands fail. A shim removes its own directory from `PATH` before it runs its target. When `DSH_SESSION_ID` starts with `orchestrator-`, the `gh` shim also refuses GitHub writes (Issue and pull request writes, and `gh api` posts): the main Session delivers to a Source only through `orchestrator_reply`, and a direct write would duplicate that comment. Workers keep their ticket-PR writes.
+- **Command shims** in `<stateDir>/worker-bin`, first on `PATH`: `gh` runs the agent's CLI; `git` intercepts network-capable subcommands and otherwise runs git directly; `lark-cli` runs the bot's CLI; blocked commands fail. A shim removes its own directory from `PATH` before it runs its target. `gh` and intercepted git commands use `<stateDir>/worker-network-proxy.mjs` to retry a transport failure once through the proxy address in `<stateDir>/worker-backup-proxy`. When `DSH_SESSION_ID` starts with `orchestrator-`, the `gh` shim also refuses GitHub writes (Issue and pull request writes, and `gh api` posts): the main Session delivers to a Source only through `orchestrator_reply`, and a direct write would duplicate that comment. Workers keep their ticket-PR writes.
 - **git configuration** in `<stateDir>/worker-gitconfig`: replaces the operator's global and system git configuration. It selects the agent CLI as the github.com credential helper, rewrites GitHub SSH addresses to HTTPS and defines Git LFS filters. Personal git settings such as an HTTP proxy do not apply. No commit identity is set here, git never prompts for credentials, and `GH_TOKEN` and `GITHUB_TOKEN` are removed.
 
 A file in `worker-bin` or `worker-gitconfig` that dsh-superagent did not write stops setup. A Ticket directory inside a git repository whose own configuration adds credentials fails the Ticket.

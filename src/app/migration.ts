@@ -8,7 +8,7 @@ import { isoTime, said, type AcceptMode, type AdmissionCell, type ChannelRef, ty
   type Reason, type Thread, type Ticket, type TicketInput, type Trigger, type TriggerDisposition } from '../core/index.ts'
 import { feishuChatLink } from '../sources/feishu-channel.ts'
 import { POLL_HORIZON_MS } from '../sources/poll.ts'
-import { SettingsSchema, policyVersion, type SettingsOrigin } from '../policy.ts'
+import { DEFAULT_PREPARE, LEGACY_DEFAULT_PREPARE, SettingsSchema, policyVersion, type SettingsOrigin } from '../policy.ts'
 import { autoMergeThreshold, teamDefaults } from './context.ts'
 import { PromptConfigSchema, type PromptConfig, type PromptVersion } from './prompts.ts'
 import type { EffectKind, EffectPayloads } from './effects.ts'
@@ -18,7 +18,7 @@ import { Versions } from './versions.ts'
 import { KV, type Key } from '../kv.ts'
 import { githubInstanceId } from '../sources/instance-id.ts'
 
-export const SCHEMA_VERSION = 12
+export const SCHEMA_VERSION = 13
 /** The oldest database schema version this build can open and migrate directly. */
 export const OLDEST_SCHEMA = 10
 /** Returns an error message explaining why `version` cannot be opened: older schemas need a new state directory. */
@@ -705,5 +705,18 @@ export function migrateTo12(store: Store): void {
     }
     kv('source-labels:github')
     kv('settings-block-revision:source:github')
+  })
+}
+
+/**
+ * Schema 13: the Executor now owns the prepare retry (one direct attempt, then one backup-proxy attempt). Replace only the
+ * exact earlier default script, whose clone and fetch loops would otherwise multiply with that retry; custom commands stay as saved.
+ */
+export function migrateTo13(store: Store): void {
+  const settings = store.settings()
+  if (settings.executor.prepare !== LEGACY_DEFAULT_PREPARE) return
+  step('the settings', () => {
+    store.saveSettings({ ...settings, executor: { ...settings.executor, prepare: DEFAULT_PREPARE } },
+      { source: 'internal', policyVersion: policyVersion(settings), policyChanged: false, notified: [] })
   })
 }

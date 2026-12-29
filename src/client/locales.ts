@@ -569,7 +569,7 @@ const TEXT = {
   deploymentNetwork: ['网络', 'Network'],
   deploymentNetworkHint: ['只影响 GitHub 访问；默认直连。', 'Affects GitHub access only; direct connections are the default.'],
   deploymentBackupProxy: ['备用代理', 'Backup proxy'],
-  deploymentBackupProxyHint: ['可选，例如 http://127.0.0.1:7890 或 socks5h://127.0.0.1:1080。直连失败时，setup 探测、gh 调用和准备命令会带这个代理各重试一次；留空则始终直连。', 'Optional, for example http://127.0.0.1:7890 or socks5h://127.0.0.1:1080. When a direct connection fails, the setup probes, gh calls and the prepare command retry once through it; empty means always direct.'],
+  deploymentBackupProxyHint: ['可选，例如 http://127.0.0.1:7890 或 socks5h://127.0.0.1:1080。直连网络失败时，setup、内部 gh 调用、准备命令以及 worker 的联网 gh/git 会各用这个代理重试一次；setup 和内部调用超时也重试。留空则始终直连。', 'Optional, for example http://127.0.0.1:7890 or socks5h://127.0.0.1:1080. When a direct connection fails, setup probes, internal gh calls, the prepare command and worker gh or network git commands each retry once through it; setup and internal calls also retry timeouts. Empty means always direct.'],
   deploymentAgent: ['智能体账号', 'Agent account'],
   deploymentFeishu: ['飞书机器人', 'Feishu bot'],
   deploymentFeishuNone: ['未设置', 'Not set'],

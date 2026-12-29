@@ -18,6 +18,7 @@ import { Engine, key, reasonText, type EngineForSettings, type ReceiveResult, ty
 import { allowedSender, settingsPolicy } from '../policy.ts'
 import { SourceRegistry } from '../sources/registry.ts'
 import { Commands } from '../infra/commands.ts'
+import { syncBackupProxy } from '../infra/environment.ts'
 import type { Deployment, Machine } from '../deployment.ts'
 import { environmentOf, ticketEnvironment, type Variable } from './execution-environment.ts'
 import type { SetupProblem } from '../setup.ts'
@@ -106,7 +107,11 @@ export class Runtime extends Service implements SourceHost {
       const masterId = this.masterId = store.get(KV.runtime.masterId) ?? `orchestrator-${key(machine.stateDir)}`
       store.set(KV.runtime.masterId, masterId)
       // Direct connections stay the default; commands retry once through the machine-wide backup proxy on failure.
-      const backupProxy = (): string => machine.backupProxy.get()
+      const backupProxy = (): string => {
+        const proxy = machine.backupProxy.get()
+        try { syncBackupProxy(machine.stateDir, proxy) } catch { /* Commands still use the in-memory value; worker shims retry with their last known address. */ }
+        return proxy
+      }
       const commands = this.commands = new Commands(() => setup.deployment, setup.commandEnvironment, this.lifetime, backupProxy)
       // Each Source instance works against its own resolved repository with the deployment's shared accounts.
       const deploymentFor = (id: string): Deployment => setup.deploymentFor(id)

@@ -4,12 +4,13 @@
  * Provides default-path guardrails rather than an OS-level security boundary, as workers run under the operator's OS user.
  */
 import { lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { realpathSync } from 'node:fs'
+import { mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import type { SubprocessOutputReader, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { Deployment } from '../deployment.ts'
 import { SetupError } from '../setup.ts'
 import { CliError } from './commands.ts'
+import { workerNetworkProxyScript } from './worker-proxy.ts'
 
 const MARKER = '# Written by dsh-superagent on every start; edits are lost.'
 /** Markers of files written under the project's earlier names (`dsh-tag`, `dsh-go`, `dsh-freelancer`), which `dsh-superagent` owns and replaces too. */
@@ -18,6 +19,8 @@ const LEGACY_MARKERS = ['dsh-tag', 'dsh-go', 'dsh-freelancer'].map(name => `# Wr
 export const WORKER_COMMANDS: readonly string[] = ['gh', 'git', 'lark-cli']
 export const workerBin = (stateDir: string): string => join(stateDir, 'worker-bin')
 export const workerGitConfig = (stateDir: string): string => join(stateDir, 'worker-gitconfig')
+export const workerNetworkProxy = (stateDir: string): string => join(stateDir, 'worker-network-proxy.mjs')
+export const workerBackupProxy = (stateDir: string): string => join(stateDir, 'worker-backup-proxy')
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`
 const gitQuote = (value: string): string => `"${value.replace(/[\\"]/g, char => `\\${char}`)}"`
 export const credentialHelper = (cli: string): string => `!${shellQuote(cli)} auth git-credential`
@@ -74,9 +77,9 @@ async function own(file: string, text: string, mode = 0o644): Promise<void> {
 
 /**
  * Atomically writes worker CLI shims and the isolated git configuration file into the state directory, refusing to overwrite foreign files.
- * Each shim strips the shim directory from PATH before exec so wrapper scripts resolving `gh` or `lark-cli` by name reach the real binary.
+ * Each shim strips the shim directory from PATH before exec so wrapper scripts resolving `gh`, git, or `lark-cli` by name reach the real binary.
  */
-export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' | 'repository' | 'github' | 'feishu'>, blockedCommands: readonly string[]): Promise<void> {
+export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' | 'repository' | 'github' | 'feishu' | 'backupProxy'>, blockedCommands: readonly string[]): Promise<void> {
   const { stateDir, repository, github, feishu } = deployment
   const dir = workerBin(stateDir)
   await mkdir(dir, { recursive: true })
@@ -96,6 +99,11 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
     'set +f', 'unset IFS', 'PATH=$rest', 'export PATH',
   ].join('\n')
   const run = (program: string): string => `${withoutShims}\nexec ${shellQuote(program)} "$@"`
+  const proxyFile = workerBackupProxy(stateDir)
+  const helper = workerNetworkProxy(stateDir)
+  const node = shellQuote(process.execPath)
+  const proxied = (tool: string, program: string): string =>
+    `${withoutShims}\nexec ${node} ${shellQuote(helper)} ${tool} ${shellQuote(program)} ${shellQuote(proxyFile)} "$@"`
   const fail = (message: string): string => `echo ${shellQuote(message)} >&2\nexit 1`
   // The main Session delivers through orchestrator_reply only; a GitHub write from its shell would duplicate the comment.
   // Workers keep their ticket-PR writes, so the guard applies only to a Session id that starts with `orchestrator-`.
@@ -123,7 +131,16 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
     '    fi;;',
     'esac',
   ].join('\n')
-  await shim('gh', `${ghWriteGuard}\n${run(github.cli)}`)
+  await shim('gh', `${ghWriteGuard}\n${proxied('gh', github.cli)}`)
+  const gitProxy = [
+    withoutShims,
+    'case " $* " in',
+    '  *" clone "*|*" fetch "*|*" pull "*|*" push "*|*" ls-remote "*|*" send-pack "*|*" fetch-pack "*|*" remote "*|*" submodule "*|*" lfs "*|*" archive "*)',
+    `    exec ${node} ${shellQuote(helper)} git git ${shellQuote(proxyFile)} "$@" ;;`,
+    'esac',
+    'exec git "$@"',
+  ].join('\n')
+  await shim('git', gitProxy)
   await shim('lark-cli', feishu ? run(feishu.cli) : fail('lark-cli is unavailable: this installation has no Feishu bot.'))
   for (const name of new Set(blockedCommands.filter(name => !WORKER_COMMANDS.includes(name)))) {
     await shim(name, fail(`${name} is blocked in this installation; use gh, which acts as ${github.login}.`))
@@ -139,6 +156,25 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
     // Include Git LFS filters because the operator's global gitconfig (which usually holds them) is ignored.
     '[filter "lfs"]', '\tclean = git-lfs clean -- %f', '\tsmudge = git-lfs smudge -- %f', '\tprocess = git-lfs filter-process', '\trequired = true',
   ].join('\n') + '\n')
+  const script = workerNetworkProxyScript()
+  if (await readFile(helper, 'utf8').catch(() => '') !== script) {
+    const temporary = `${helper}.${process.pid}.tmp`
+    await writeFile(temporary, script, { mode: 0o644 })
+    await rename(temporary, helper)
+  }
+  syncBackupProxy(stateDir, deployment.backupProxy.get())
+}
+
+/** Updates the proxy address read by worker shims without restarting their host process. */
+const proxyCache = new Map<string, string>()
+export function syncBackupProxy(stateDir: string, proxy: string): void {
+  const file = workerBackupProxy(stateDir), value = proxy.trim()
+  if (proxyCache.get(file) === value) return
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+  const temporary = `${file}.${process.pid}.tmp`
+  writeFileSync(temporary, value, { mode: 0o600 })
+  renameSync(temporary, file)
+  proxyCache.set(file, value)
 }
 
 /** Applies environment overrides and prepends worker shims to `process.env.PATH`, returning a restore callback. */
@@ -157,7 +193,8 @@ export async function runAsWorker(subprocess: SubprocessRuntime, argv: string[],
   const read = (reader: SubprocessOutputReader | undefined): string => reader?.readFrom(0).text ?? ''
   if (exitCode === 0) return read(handle.collected.stdout)
   const ended = exitCode === null ? 'was stopped before it finished' : `exited with ${exitCode}`
-  throw new CliError(read(handle.collected.stderr).trim() || `${argv.join(' ')} ${ended}`, undefined, exitCode ?? undefined)
+  const timeout = signal.aborted && (signal.reason as { name?: string } | undefined)?.name === 'TimeoutError'
+  throw new CliError(read(handle.collected.stderr).trim() || `${argv.join(' ')} ${ended}`, undefined, exitCode ?? undefined, timeout)
 }
 
 /** Verifies that worker git invocations resolve the deployment's GitHub credential helper. */
@@ -180,14 +217,4 @@ export async function verifyDirectory(directory: string, subprocess: SubprocessR
   const scoped = output.split('\0')
   const local = scoped.flatMap((scope, index) => index % 2 === 0 && (scope === 'local' || scope === 'worktree') ? [scoped[index + 1]!.split('\n')[0]!] : [])
   if (local.length) throw new Error(`The git configuration of the repository in ${directory} sets ${local.join(', ')}, which the agent's git would also read; remove them.`)
-}
-
-/** Environment for one retry through `proxy`; git, gh, curl and most CLIs honour these names. */
-export function proxyEnvironment<T extends Record<string, string | undefined>>(environment: T, proxy: string): T {
-  return { ...environment, https_proxy: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, HTTP_PROXY: proxy, all_proxy: proxy, ALL_PROXY: proxy }
-}
-/** True when a command's message names a transport failure that a proxy retry may get past. */
-export function networkFailure(message: string): boolean {
-  return /could not resolve host|failed to connect|connection (timed out|reset|refused)|network is unreachable|operation too slow|tls handshake timeout|proxyconnect|dial tcp|i\/o timeout|no route to host|temporary failure in name resolution|early eof|unexpected disconnect|remote end hung up/i
-    .test(message)
 }

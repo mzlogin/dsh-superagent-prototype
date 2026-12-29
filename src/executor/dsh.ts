@@ -8,7 +8,8 @@ import { key, latestAssignment, latestReport, liveTicket, runningAssignment, thr
 import type { AssessmentOutcome, Assignment, EngineForExecutor, Execution, Executor, Mandate, PolicyEffect, Ticket, TicketInput, Trigger }
   from '../core/index.ts'
 import type { Machine } from '../deployment.ts'
-import { proxyEnvironment, runAsWorker, verifyDirectory } from '../infra/environment.ts'
+import { runAsWorker, syncBackupProxy, verifyDirectory } from '../infra/environment.ts'
+import { proxyEnvironment, retryableNetworkFailure } from '../infra/network.ts'
 import type { Settings } from '../policy.ts'
 import type { Store } from '../app/store.ts'
 import { Later, type Effects } from '../app/effects.ts'
@@ -24,8 +25,10 @@ const now = (): string => new Date().toISOString()
 export const workerSessionId = (ticketId: string): string => `worker-${ticketId}`
 /** Returns the ticket ID for a worker session ID (`worker-<ticketId>`), or undefined for non-worker sessions. */
 export const ticketOfSession = (sessionId: string): string | undefined => sessionId.startsWith('worker-') ? sessionId.slice('worker-'.length) : undefined
-/** Maximum runtime for a workspace prepare command. */
-const PREPARE_TIMEOUT_MS = 10 * 60_000
+/** Maximum runtime for a workspace prepare command, including its backup-proxy attempt. */
+export const PREPARE_TIMEOUT_MS = 10 * 60_000
+/** Maximum runtime of the direct prepare attempt while a backup proxy is configured, reserving time for the fallback. */
+export const PREPARE_DIRECT_TIMEOUT_MS = 4 * 60_000
 /** Maximum transient retry attempts for a launch or worker turn, and the initial backoff before resuming a turn. */
 const TRANSIENT_TRIES = 3, TRANSIENT_BACKOFF_MS = 15_000
 /** How long a worker's background work may run on after its turn ended before it is stopped and the worker reported waiting. */
@@ -250,21 +253,37 @@ export class DshExecutor implements Executor {
     const command = this.host.store.settings().executor.prepare.trim()
     const env = Object.fromEntries(this.host.environment(ticket).map(variable => [variable.key, variable.value]))
     // Enforce a timeout so a hung prepare command (such as on a credential prompt) fails the ticket instead of holding a worker slot indefinitely.
-    const signal = AbortSignal.any([this.host.lifetime, AbortSignal.timeout(PREPARE_TIMEOUT_MS)])
+    const overall = AbortSignal.timeout(PREPARE_TIMEOUT_MS)
+    const signal = AbortSignal.any([this.host.lifetime, overall])
     if (command) {
       const proxy = (env.DSH_SUPERAGENT_GITHUB_PROXY ?? '').trim()
-      const run = (environment: Record<string, string>) =>
-        runAsWorker(this.host.context.subprocess, ['sh', '-c', command], dirname(directory), signal, environment)
+      try { syncBackupProxy(this.host.machine.stateDir, proxy) } catch { /* The prepare attempt still receives the in-memory proxy value. */ }
+      const run = (environment: Record<string, string>, attempt: AbortSignal) =>
+        runAsWorker(this.host.context.subprocess, ['sh', '-c', command], dirname(directory), attempt, environment)
       let failure: unknown
-      try { await run(env) } catch (error) { failure = error }
-      // A direct attempt is the default; when it fails on the network, try once through the Source's backup proxy.
-      if (failure && proxy) {
-        try { await run(proxyEnvironment(env, proxy)); failure = undefined } catch (error) { failure = error }
+      let proxied = false
+      let retried = false
+      // A direct attempt keeps a bounded share of the overall budget while a proxy is available, so a black-holed direct
+      // connection cannot consume all of it and leave the fallback untried.
+      const direct = proxy ? AbortSignal.any([signal, AbortSignal.timeout(PREPARE_DIRECT_TIMEOUT_MS)]) : signal
+      try { await run(env, direct) } catch (error) { failure = error }
+      // Retry only what a proxy may fix. The default prepare has no retry loop of its own, so the two layers cannot multiply.
+      if (failure && !signal.aborted && retryableNetworkFailure(failure)) {
+        try {
+          if (proxy) {
+            proxied = true
+            await run(proxyEnvironment(env, proxy), signal)
+          } else {
+            retried = true
+            await run(env, signal)
+          }
+          failure = undefined
+        } catch (error) { failure = error }
       }
       if (failure) {
         // Remove an empty directory left by a failed prepare command so a later retry does not treat it as already prepared.
         await rmdir(directory).catch(() => { /* Absent, or holding what the command wrote, which the output explains. */ })
-        const attempt = proxy ? ' (direct and through the backup proxy)' : ''
+        const attempt = proxied ? ' (direct and through the backup proxy)' : retried ? ' (direct retried)' : ''
         throw new PrepareFailed(`The prepare command failed${attempt}: ${failure instanceof Error ? failure.message : String(failure)}`)
       }
     }

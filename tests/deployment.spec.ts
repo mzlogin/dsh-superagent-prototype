@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Config, executable, machineOf, resolveDeployment, resolveFeishuBot, type Machine, type Probe } from '../src/deployment.ts'
 import { gitEnv } from './fixtures/git.ts'
+import { reference } from './fixtures/deployment.ts'
 
 const exec = promisify(execFile)
 let dir: string
@@ -65,6 +66,31 @@ describe('setup', () => {
     expect(deployment).not.toHaveProperty('feishu')
     // A renamed repository is still resolved by its old name; notifications carry GitHub's current full_name.
     expect((await resolveDeployment(machine(), { repository: 'acme/gadgets', cli: 'gh' }, probe, path)).repository).toBe('acme/widgets')
+  })
+  it('retries setup only for a transport failure, not for deterministic HTTP failures', async () => {
+    const proxy = 'http://127.0.0.1:7890'
+    const configured = machine({ backupProxy: reference(proxy) })
+    let calls = 0
+    const unauthorized: Probe = async () => {
+      calls += 1
+      throw new Error('gh: Bad credentials (HTTP 401)')
+    }
+    await expect(resolveDeployment(configured, { repository: 'acme/widgets', cli: 'gh' }, unauthorized, path))
+      .rejects.toMatchObject({ problem: expect.objectContaining({ code: 'agentCliSignedOut' }) })
+    expect(calls).toBe(1)
+
+    const attempts: string[][] = []
+    const transport: Probe = async argv => {
+      attempts.push(argv)
+      if (argv.includes('user')) {
+        if (!argv[1]?.startsWith('HTTPS_PROXY=')) throw new Error('fatal: Failed to connect to github.com port 443')
+        return '{"login":"Agent-Bot","id":7}'
+      }
+      return '{"name":"acme/widgets","push":true}'
+    }
+    await expect(resolveDeployment(configured, { repository: 'acme/widgets', cli: 'gh' }, transport, path)).resolves.toMatchObject({
+      github: { login: 'Agent-Bot' }, repository: 'acme/widgets' })
+    expect(attempts[1]).toEqual(['env', `HTTPS_PROXY=${proxy}`, `HTTP_PROXY=${proxy}`, `ALL_PROXY=${proxy}`, join(dir, 'bin', 'gh'), 'api', 'user'])
   })
   it('names what setup needs and where it is set', async () => {
     const needs = (place: string, code: string, values: Record<string, unknown>, github: unknown) =>

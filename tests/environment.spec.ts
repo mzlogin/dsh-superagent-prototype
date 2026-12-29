@@ -10,6 +10,7 @@ import { GIT_LOCATION, agentVariables, credentialHelper, runAsWorker, verifyDire
 import { CliError } from '../src/infra/commands.ts'
 import { testDeployment } from './fixtures/deployment.ts'
 import { gitEnv } from './fixtures/git.ts'
+import { reference } from './fixtures/deployment.ts'
 
 // Git and shell subprocesses can exceed the 5s default timeout when the test suite runs in parallel.
 vi.setConfig({ testTimeout: 30_000 })
@@ -31,6 +32,28 @@ describe('worker shims', () => {
     const path = [bin, join(dir, 'venv'), join(dir, 'real'), '/usr/bin', '/bin'].join(':')
     const { stdout } = await exec('gh', ['api', 'user'], { env: { PATH: path }, timeout: 10_000 })
     expect(JSON.parse(stdout)).toEqual({ login: 'agent-bot', config: `${dir}/agent-config`, path: [join(dir, 'venv'), join(dir, 'real'), '/usr/bin', '/bin'].join(':') })
+  })
+  it('retries worker gh and network git once through the backup proxy, while local git stays direct', async () => {
+    const gh = program(join(dir, 'real', 'gh'), `if [ -z "$HTTPS_PROXY" ]; then
+  echo 'fatal: Failed to connect to github.com port 443' >&2
+  exit 1
+fi
+printf '%s' "$HTTPS_PROXY"`)
+    program(join(dir, 'real', 'git'), `if [ "$1" = status ]; then
+  printf 'status:%s' "\${HTTPS_PROXY:-none}"
+  exit 0
+fi
+if [ -z "$HTTPS_PROXY" ]; then
+  echo 'fatal: Failed to connect to github.com port 443' >&2
+  exit 1
+fi
+printf 'network:%s' "$HTTPS_PROXY"`)
+    const base = testDeployment(), proxy = 'http://127.0.0.1:7890'
+    await writeEnvironment(testDeployment({ stateDir: dir, backupProxy: reference(proxy), github: { ...base.github, cli: gh }, feishu: undefined }), [])
+    const env = { PATH: [workerBin(dir), join(dir, 'real'), '/usr/bin', '/bin'].join(':'), HOME: dir }
+    expect((await exec('gh', ['api', 'user'], { env })).stdout).toBe(proxy)
+    expect((await exec('git', ['fetch'], { env })).stdout).toBe(`network:${proxy}`)
+    expect((await exec('git', ['status'], { env })).stdout).toBe('status:none')
   })
   it('blocks GitHub writes from the orchestrator Session, and lets reads and workers through', async () => {
     const gh = program(join(dir, 'gh-agent'), 'echo gh "$@"')
@@ -54,18 +77,18 @@ describe('worker shims', () => {
     await expect(exec(join(bin, 'lark-cli'), ['im', '+chat-list'])).rejects.toMatchObject({ code: 1, stderr: 'lark-cli is unavailable: this installation has no Feishu bot.\n' })
     await expect(exec(join(bin, 'personal-gh'), [])).rejects.toMatchObject({ code: 1, stderr: 'personal-gh is blocked in this installation; use gh, which acts as agent-bot.\n' })
   })
-  it('keep `gh` and `lark-cli` working, and shim no `git`, when the blocked commands name the commands workers need', async () => {
+  it('keep `gh`, `git` and `lark-cli` working when the blocked commands name the commands workers need', async () => {
     const gh = program(join(dir, 'gh-agent'), 'echo gh "$@"'), lark = program(join(dir, 'lark-bot'), 'echo lark "$@"')
     const base = testDeployment()
     await writeEnvironment(testDeployment({ stateDir: dir, github: { ...base.github, cli: gh }, feishu: { ...base.feishu!, cli: lark } }), ['gh', 'git', 'lark-cli'])
     const bin = workerBin(dir)
     expect([(await exec(join(bin, 'gh'), ['api', 'user'])).stdout, (await exec(join(bin, 'lark-cli'), ['im'])).stdout]).toEqual(['gh api user\n', 'lark im\n'])
-    expect(readdirSync(bin)).not.toContain('git')
+    expect(readdirSync(bin).sort()).toEqual(['gh', 'git', 'lark-cli'])
   })
   it('replace only what dsh-superagent wrote and refuse anything else in its places', async () => {
     await writeEnvironment(testDeployment({ stateDir: dir }), ['old-cli'])
     await writeEnvironment(testDeployment({ stateDir: dir }), [])
-    expect(readdirSync(workerBin(dir)).sort()).toEqual(['gh', 'lark-cli'])
+    expect(readdirSync(workerBin(dir)).sort()).toEqual(['gh', 'git', 'lark-cli'])
     // A file that merely contains the marker on a later line, a symlink to a shim, and a foreign gitconfig are all rejected.
     writeFileSync(join(workerBin(dir), 'notes'), `notes\nmore\n${readFileSync(join(workerBin(dir), 'gh'), 'utf8').split('\n')[1]}\n`)
     await expect(writeEnvironment(testDeployment({ stateDir: dir }), [])).rejects.toThrow(`${join(workerBin(dir), 'notes')} was not written by dsh-superagent`)
@@ -82,7 +105,7 @@ describe('worker shims', () => {
     const legacy = (file: string, name: string) => writeFileSync(file, readFileSync(file, 'utf8').replace('Written by dsh-superagent', `Written by ${name}`))
     legacy(join(workerBin(dir), 'old-cli'), 'dsh-tag'); legacy(join(workerBin(dir), 'older-cli'), 'dsh-freelancer'); legacy(workerGitConfig(dir), 'dsh-go')
     await writeEnvironment(testDeployment({ stateDir: dir }), [])
-    expect(readdirSync(workerBin(dir)).sort()).toEqual(['gh', 'lark-cli'])
+    expect(readdirSync(workerBin(dir)).sort()).toEqual(['gh', 'git', 'lark-cli'])
     expect(readFileSync(workerGitConfig(dir), 'utf8')).toContain('Written by dsh-superagent')
   })
 })

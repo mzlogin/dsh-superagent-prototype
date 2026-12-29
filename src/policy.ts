@@ -89,11 +89,34 @@ const CommandNameSchema = z.string().regex(/^[A-Za-z0-9._-]+$/).refine(name => n
   .refine(name => !WORKER_COMMANDS.includes(name), `${WORKER_COMMANDS.join(', ')} cannot be blocked`)
 /**
  * The default `executor.prepare` command: each repository is checked out from `~/src/<name>`, cloned on the first Ticket
- * that needs it (retried, under a lock, because a large clone across a flaky network fails now and then), into a worktree
- * on branch `agent/<ticket name>`. It names no repository, so adding a repository needs no edit here; a team whose clones
- * live elsewhere writes its own command. An empty setting still means an empty directory.
+ * that needs it under a lock, into a worktree on branch `agent/<ticket name>`. The Executor owns retries: this command makes
+ * one clone and one fetch attempt, so inner retries cannot multiply with the Executor's direct and backup-proxy attempts.
+ * It names no repository, so adding a repository needs no edit here; a team whose clones live elsewhere writes its own
+ * command. An empty setting still means an empty directory.
  */
 export const DEFAULT_PREPARE = [
+  'repo="$HOME/src/${DSH_SUPERAGENT_GITHUB_REPOSITORY#*/}"',
+  'if [ ! -d "$repo/.git" ]; then',
+  '  mkdir -p "$(dirname "$repo")"',
+  '  lock="$repo.clone"; partial="$repo.dsh-clone"; n=0',
+  '  while ! mkdir "$lock" 2>/dev/null; do',
+  '    n=$((n + 1))',
+  '    [ "$n" -lt 60 ] || { echo "Another clone of $DSH_SUPERAGENT_GITHUB_REPOSITORY is still running" >&2; exit 1; }',
+  '    sleep 2',
+  '  done',
+  "  cleanup() { rm -rf \"$partial\"; rmdir \"$lock\" 2>/dev/null; }",
+  "  trap cleanup EXIT; trap 'exit 1' HUP INT TERM",
+  '  if [ -e "$repo" ]; then echo "$repo exists but is not a complete git clone; move it or choose another path" >&2; exit 1; fi',
+  '  rm -rf "$partial"',
+  '  git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 clone "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "$partial" || exit 1',
+  '  mv "$partial" "$repo"',
+  '  rmdir "$lock"; trap - EXIT',
+  'fi',
+  'git -C "$repo" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET" || exit 1',
+  'git -C "$repo" worktree add -b "agent/$DSH_SUPERAGENT_NAME" "$DSH_SUPERAGENT_DIR" "refs/dsh-superagent/$DSH_SUPERAGENT_TICKET"',
+].join('\n')
+/** The earlier default prepare, whose own clone and fetch retry loops multiplied with the Executor's proxy retry. */
+export const LEGACY_DEFAULT_PREPARE = [
   'repo="$HOME/src/${DSH_SUPERAGENT_GITHUB_REPOSITORY#*/}"',
   'if [ ! -d "$repo/.git" ]; then',
   '  mkdir -p "$(dirname "$repo")"',
@@ -114,7 +137,6 @@ export const DEFAULT_PREPARE = [
   '  done',
   '  rmdir "$lock"; trap - EXIT',
   'fi',
-  // A fetch over a flaky network fails now and then; retry it before the ticket fails, as the clone above does.
   'n=0',
   'until git -C "$repo" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET"; do',
   '  n=$((n + 1))',

@@ -1,7 +1,7 @@
 /** Subprocess wrapper for running gh, lark-cli, and git commands under the deployment's configured accounts. */
 import { execFile } from 'node:child_process'
 import { basename } from 'node:path'
-import { networkFailure, proxyEnvironment } from './environment.ts'
+import { gitNetworkOperation, networkFailure, proxyEnvironment, timedOut } from './network.ts'
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import type { Deployment } from '../deployment.ts'
@@ -13,11 +13,12 @@ const TIMEOUT_MS = 90_000
  * Source channels and pollers inspect its code to distinguish deleted conversations from retryable failures.
  */
 export class CliError extends Error {
-  constructor(message: string, readonly code?: number, readonly exitCode?: number) { super(message) }
+  constructor(message: string, readonly code?: number, readonly exitCode?: number, readonly timedOut = false) { super(message) }
 }
 /** Extracts a sanitized error from a failed subprocess without echoing argv, which may contain message text. */
 export function commandError(error: unknown, program = 'command'): Error {
   if (error instanceof Error && error.name === 'AbortError') return error
+  const timeout = timedOut(error)
   const exitCode = error && typeof error === 'object' && 'code' in error && typeof error.code === 'number' ? error.code : undefined
   if (error && typeof error === 'object' && 'stderr' in error && typeof error.stderr === 'string') {
     const stderr = error.stderr.trim()
@@ -25,11 +26,11 @@ export function commandError(error: unknown, program = 'command'): Error {
     try { parsed = JSON.parse(stderr.slice(stderr.indexOf('{'))) as typeof parsed }
     catch { /* Non-JSON CLI diagnostics are retained below. */ }
     const code = parsed?.error?.code
-    if (parsed?.error?.message) return new CliError(`${parsed.error.message}${code ? ` (${code})` : ''}`, code, exitCode)
+    if (parsed?.error?.message) return new CliError(`${parsed.error.message}${code ? ` (${code})` : ''}`, code, exitCode, timeout)
     // `gh` exits non-zero on HTTP errors (such as `gh: Not Found (HTTP 404)`) and on `gh: HTTP 304`, which ETag polling relies on.
-    if (stderr) return new CliError(stderr.slice(0, 2000), Number(/\bHTTP (\d{3})\b/.exec(stderr)?.[1]) || undefined, exitCode)
+    if (stderr) return new CliError(stderr.slice(0, 2000), Number(/\bHTTP (\d{3})\b/.exec(stderr)?.[1]) || undefined, exitCode, timeout)
   }
-  return new CliError(`${basename(program)} ${ended(error)}`, undefined, exitCode)
+  return new CliError(`${basename(program)} ${ended(error)}`, undefined, exitCode, timeout)
 }
 function ended(error: unknown): string {
   const { killed, signal, code } = (error ?? {}) as { killed?: boolean; signal?: string | null; code?: unknown }
@@ -73,7 +74,9 @@ export class Commands {
     } catch (error) {
       // Direct connections stay the default; a transport failure retries once through the configured backup proxy.
       const proxy = this.proxy().trim()
-      if (!proxy || !networkFailure(String(error))) throw error
+      // A proxy helps a hung GitHub CLI or git transport even when the command printed no transport diagnostics.
+      const networkCommand = program === 'git' ? gitNetworkOperation(args) : program === this.deployment.github.cli
+      if (!proxy || !(networkFailure(error) || (networkCommand && timedOut(error)))) throw error
       return this.exec(program, args, cwd, proxyEnvironment(this.environment, proxy))
     }
   }

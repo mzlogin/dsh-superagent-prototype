@@ -7,6 +7,7 @@ import s from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { runAsWorker, sameDirectory, withoutDirectory, workerBin } from './infra/environment.ts'
+import { retryableNetworkFailure } from './infra/network.ts'
 import { SetupError } from './setup.ts'
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
@@ -40,7 +41,7 @@ export const Config: ConfigSchema = s.object({
   admissionContextTimeoutMs: s.number().min(LIMITS.admissionContextTimeoutMs.min).max(LIMITS.admissionContextTimeoutMs.max).step(1)
     .default(15000).description('Time limit of one context read during an assessment, in milliseconds.').volatile(),
   backupProxy: s.string().default('').pattern(/^(|(https?|socks5h?):\/\/[^\s]+)$/)
-    .description('Optional proxy URL (http(s):// or socks5(h)://) tried once when a direct GitHub connection fails. Empty means always direct.').volatile(),
+    .description('Optional proxy URL (http(s):// or socks5(h)://) tried once after a direct GitHub network failure; setup and internal calls also retry timeouts. Applies to setup, internal gh calls, prepare, and worker network git/gh shims. Empty means always direct.').volatile(),
 }) as unknown as ConfigSchema
 export interface Machine {
   stateDir: string
@@ -113,7 +114,7 @@ export async function resolveDeployment(machine: Machine, github: unknown, probe
   const call = async (argv: string[]): Promise<string> => {
     try { return await probe(argv) }
     catch (error) {
-      if (!proxy) throw error
+      if (!proxy || !retryableNetworkFailure(error)) throw error
       return probe(['env', `HTTPS_PROXY=${proxy}`, `HTTP_PROXY=${proxy}`, `ALL_PROXY=${proxy}`, ...argv])
     }
   }

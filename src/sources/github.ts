@@ -97,7 +97,7 @@ export const githubKind: SourceKind<GithubConfig> = {
       { key: 'DSH_SUPERAGENT_GITHUB_COMMIT_EMAIL', description: { zh: '智能体账号的提交邮箱。这里的 git 没有身份：按提示词写明的作者提交，没有写明时用智能体账号和这个邮箱', en: 'Commit email of the agent\'s account. git has no identity here: commit as the author these instructions name, or as the agent\'s account with this email when they name none' } },
       { key: 'DSH_SUPERAGENT_GITHUB_NUMBER', description: { zh: '接下工单的 Issue 或 PR 编号；工单不是从 GitHub 来的时为空', en: 'Number of the Issue or PR that started the ticket; empty when the ticket did not start on GitHub' } },
       { key: 'DSH_SUPERAGENT_GITHUB_PR_HEAD', description: { zh: '接下工单的 PR 的 head 引用 refs/pull/<编号>/head；不是 PR 时为空', en: 'Head ref refs/pull/<number>/head of the PR that started the ticket; empty when it was not a PR' } },
-      { key: 'DSH_SUPERAGENT_GITHUB_PROXY', description: { zh: '全局备用代理地址；准备命令和 gh 在直连失败时用它重试一次，没有配置时为空', en: 'The machine-wide backup proxy; a prepare command or gh retries once through it when a direct connection fails. Empty when none is configured' } },
+      { key: 'DSH_SUPERAGENT_GITHUB_PROXY', description: { zh: 'GitHub 备用代理；准备命令和 worker 的联网 git/gh 在直连网络失败后重试一次；留空表示始终直连', en: 'Backup proxy for GitHub; prepare and worker network git/gh retry once after a direct connection fails. Empty means direct.' } },
     ],
     values: ({ deployment, config, trigger }) => {
       const number = isGithubSource(trigger?.threads[0]?.source) ? Number(trigger?.meta.number) || 0 : 0
